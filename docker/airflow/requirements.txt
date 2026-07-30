@@ -1,0 +1,14 @@
+# Pilote MongoDB. C'est la seule dependance que le projet ajoute a Airflow :
+# tout le reste (HTTP, CSV, XML, JSON) est dans la bibliotheque standard Python.
+pymongo==4.10.1
+
+# Magasin de racines de certification de Mozilla. L'image Debian d'Airflow
+# embarque un instantane fige qui ne contient pas la racine « Sectigo Public
+# Server Authentication Root R46 », dont depend la chaine TLS de treasury.gov
+# depuis 2024. Sans ce paquet, l'ingestion OFAC echoue dans le conteneur alors
+# qu'elle fonctionne sur la machine. Voir src/sanctions_radar/http_stream.py.
+certifi==2024.12.14
+
+# Pour pouvoir lancer la suite de tests dans le conteneur, avec l'environnement
+# exact de production plutot qu'avec celui de la machine de developpement.
+pytest==8.3.4

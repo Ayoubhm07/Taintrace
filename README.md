@@ -1,0 +1,645 @@
+# Sanctions Radar
+
+Plateforme de criblage des transactions Bitcoin contre les listes de sanctions
+internationales.
+
+> **État : phases 1 et 2 livrées.** Les listes sont ingérées et rafraîchies
+> chaque jour ; le flux Bitcoin est consommé en direct et criblé en temps réel.
+> La propagation de contamination dans le graphe arrive en phase 3. Ce document
+> ne décrit que ce qui fonctionne aujourd'hui.
+
+---
+
+## 1. Le problème, sans jargon
+
+Quand un pays sanctionne une personne ou une entreprise, il lui interdit
+l'accès au système financier : plus de compte en banque, plus de virement. Les
+banques disposent pour cela de listes officielles de noms, qu'elles consultent
+avant chaque opération.
+
+Les cryptomonnaies compliquent cet exercice. Un paiement en bitcoin ne va pas
+d'un nom à un autre, mais d'une **adresse** à une autre — une suite de
+caractères comme `12QtD5BFwRsdNsAZY76UVE1xyCGNTojH9h`, que personne ne signe.
+Les autorités publient donc aussi des listes d'adresses : le Trésor américain
+en recense aujourd'hui 522 pour le seul Bitcoin. Vérifier qu'un paiement ne
+part pas vers l'une d'elles est simple.
+
+Le vrai problème est ailleurs. L'argent ne s'arrête pas à la première adresse :
+il est reversé à une deuxième, qui le reverse à une troisième. Au bout de trois
+sauts, une entreprise parfaitement honnête peut recevoir des fonds venus d'une
+adresse sanctionnée sans avoir aucun moyen de le savoir. C'est ce qu'on appelle
+la **contamination** : retrouver, de proche en proche, les bénéficiaires
+indirects. C'est le métier de sociétés comme Chainalysis — à ceci près qu'ici,
+toutes les données sont publiques et gratuites.
+
+Ce projet construit cette chaîne, par étapes :
+
+| Phase | Ce qu'elle apporte | Image mentale |
+|---|---|---|
+| **1** | Savoir de façon fiable et à jour quelles adresses sont sanctionnées | *avoir la liste* |
+| **2** | Regarder passer les transactions et alerter sur celles qui touchent la liste | *tenir la porte* |
+| 3 | Remonter la chaîne des reversements pour trouver les bénéficiaires indirects | *suivre l'argent* |
+
+Les deux premières sont livrées et décrites ci-dessous.
+
+---
+
+## 2. Démarrer
+
+### Ce qu'il faut
+
+Docker Desktop, environ 5 Go d'espace disque libre, et une connexion Internet
+(le rafraîchissement télécharge 380 Mo par jour).
+
+Empreinte disque mesurée après une exécution complète :
+
+| | |
+|---|---|
+| Image Airflow (l'officielle + 3 dépendances) | 2,17 Go |
+| Image MongoDB | 1,19 Go |
+| Image Kafka | 0,63 Go |
+| Image PostgreSQL | 0,42 Go |
+| Image des services de flux | **0,24 Go** |
+| Données MongoDB (bronze + silver + alertes) | 318 Mo |
+| Métadonnées Airflow | 68 Mo |
+| **Total** | **≈ 5,0 Go** |
+
+Mémoire réellement consommée par les six conteneurs, en régime établi :
+
+| Service | Mémoire | Plafond fixé |
+|---|---|---|
+| airflow-webserver | 838 Mo | 2 Go |
+| airflow-scheduler | 581 Mo | 3 Go |
+| kafka | 446 Mo | 1 Go |
+| mongo | 96 Mo | 1 Go |
+| postgres | 53 Mo | 512 Mo |
+| **criblage** | **21 Mo** | 512 Mo |
+| **producteur** | **16 Mo** | 512 Mo |
+
+### La commande
+
+```bash
+docker compose up -d
+```
+
+C'est tout. Aucune configuration, aucun fichier à copier, aucune tâche à
+activer à la main.
+
+Durées mesurées le 30/07/2026, en repartant de zéro (`docker compose down -v`
+puis suppression de l'image) :
+
+| Étape | Durée |
+|---|---|
+| `docker compose up -d` rend la main | 62 s |
+| Les 4 services passent en `healthy` | ~3 min |
+| Le DAG se déclenche **seul** et termine | ~2 min de plus |
+
+Au tout premier lancement sur une machine neuve, ajoutez le temps de
+téléchargement de l'image Airflow officielle (1,5 Go).
+
+| Service | Adresse | Identifiants |
+|---|---|---|
+| Interface Airflow | http://localhost:8081 | `admin` / `admin` |
+| MongoDB | `localhost:27018` | aucune authentification |
+| Kafka | interne au réseau Docker | non exposé |
+
+Six services démarrent : `mongo`, `postgres`, `kafka`, `airflow-scheduler`,
+`airflow-webserver`, plus `producteur` et `criblage` pour le temps réel.
+Le producteur se connecte au flux Bitcoin dès le démarrage — aucune action
+n'est requise.
+
+> **Ports décalés volontairement.** 27017 et 8080 sont souvent déjà occupés
+> (MongoDB natif, Tomcat, écouteur Oracle). Pour les changer, copiez
+> `.env.example` en `.env`.
+
+> **Sécurité.** Les deux services n'écoutent que sur `127.0.0.1` : rien n'est
+> joignable depuis le réseau. C'est ce qui permet de ne mettre aucun secret
+> dans le dépôt — voir [DECISIONS.md](DECISIONS.md) § D11.
+
+### Rejouer les démonstrations
+
+**Phase 1 — les listes, et l'absence de doublon :**
+
+```bash
+docker compose exec airflow-scheduler python /opt/airflow/scripts/demo_phase1.py --idempotence
+```
+
+Le script exécute le pipeline complet, affiche ce qui entre réellement en base,
+puis rejoue l'ingestion une seconde fois pour prouver qu'aucun doublon n'est
+créé.
+
+**Phase 2 — voir une alerte se déclencher :**
+
+```bash
+docker compose exec producteur python /app/scripts/demo_phase2.py
+```
+
+Le script publie dans Kafka de **vraies transactions** d'adresses réellement
+sanctionnées par l'OFAC, récupérées depuis la blockchain, et montre les alertes
+que le criblage produit. Voir la section 6 pour ce que cette démonstration
+prouve, et ce qu'elle ne prouve pas.
+
+Pour observer l'état sans rien injecter : ajoutez `--etat`.
+
+### Lancer les tests
+
+```bash
+docker compose exec airflow-scheduler python -m pytest /opt/airflow/tests -q
+```
+
+Ou sur la machine, sans Docker : `python -m pytest tests -q`.
+
+---
+
+## 3. Le flux, de bout en bout
+
+```
+   Trésor américain                        OpenSanctions
+   sdn.xml — 28,8 Mo                       entities.ftm.json — 350 Mo
+          │                                        │
+          │  téléchargement avec reprise sur coupure (en-tête HTTP Range)
+          │  rien n'est écrit sur disque : on lit, on filtre, on oublie
+          ▼                                        ▼
+   ┌──────────────────────────────────────────────────────────┐
+   │  BRONZE — la donnée telle que la source l'a publiée       │
+   │  bronze_ofac  ·  bronze_opensanctions   (7 jours gardés)  │
+   └──────────────────────────────────────────────────────────┘
+          │
+          │  reconnaissance du format d'adresse + somme de contrôle
+          │  déduplication sur la clé (chaîne, adresse)
+          ▼
+   ┌──────────────────────────────────────────────────────────┐
+   │  SILVER — la liste de criblage                            │
+   │  silver_sanctioned_wallets                                │
+   │  une ligne par adresse, quelles que soient les sources    │
+   └──────────────────────────────────────────────────────────┘
+          │
+          ▼
+   ensemble Python en mémoire → test d'appartenance en temps constant
+          │
+          │  Le tout piloté par Airflow, tous les jours à 03:00 UTC.
+          │
+══════════╪══════════════════ PHASE 2 ═══════════════════════════════════
+          │
+   blockchain.info (WebSocket)          mempool.space (rejeu d'historique)
+   transactions non confirmées          transactions déjà confirmées
+   2 à 3,6 par seconde                  d'adresses OFAC réelles
+          │                                        │
+          │  reconnexion automatique               │
+          │  (attente doublée : 2s, 4s, 8s…)       │
+          ▼                                        ▼
+   ┌──────────────────────────────────────────────────────────┐
+   │  KAFKA — sujet `tx.raw`, 1 partition, 6 h de rétention    │
+   │  enveloppe : { recu_a, origine, statut_confirmation, tx } │
+   └──────────────────────────────────────────────────────────┘
+          │
+          │  le producteur écrit même si le consommateur est mort
+          │  le consommateur reprend à son offset : rien n'est perdu
+          ▼
+   ┌──────────────────────────────────────────────────────────┐
+   │  CRIBLAGE — `adresse in ensemble` en temps constant       │
+   │  liste rechargée toutes les 300 s (Airflow la met à jour) │
+   └──────────────────────────────────────────────────────────┘
+          │
+          ├──────────────► alertes        (une ligne par adresse touchée)
+          ├──────────────► tx_retenues    (matière première de la phase 3)
+          └──────────────► metriques_flux (débit, latences, toutes les 30 s)
+```
+
+### Pourquoi deux couches
+
+**Bronze** conserve ce que la source a publié, daté du jour. Si l'on découvre
+demain que le parseur rate un format d'adresse, on corrige le parseur et on
+reconstruit la liste **depuis le bronze** — sans retélécharger 380 Mo, et sans
+avoir perdu ce que la source disait ce jour-là. Les listes de sanctions
+changent ; l'historique, lui, ne se rattrape pas.
+
+**Silver** est la liste utilisable : une ligne par couple (chaîne, adresse),
+peu importe combien de sources la citent.
+
+---
+
+## 4. Ce qui a été mesuré
+
+Toutes les valeurs de cette section ont été relevées le **30/07/2026** sur la
+machine cible (Windows, 23 Go de mémoire, Docker Desktop). Aucune n'est
+estimée. Pour les reproduire : `python scripts/mesure_sources.py`.
+
+### Les deux sources
+
+| | OFAC SDN | OpenSanctions `sanctions` |
+|---|---|---|
+| Format | XML | JSON, une entité par ligne |
+| Volume transféré | 28,77 Mo | 350,37 Mo |
+| Durée de lecture et de traitement | 4,2 s | 58,3 s |
+| Entités parcourues | 19 175 | 291 419 |
+| Dont porteuses d'adresses | 91 | 2 706 |
+| Portefeuilles retenus | 957 | 1 577 |
+| Rejetés (somme de contrôle fausse ou format illisible) | 2 | 139 |
+
+### La liste de criblage constituée
+
+| | |
+|---|---|
+| **Portefeuilles au total** | **1 577** |
+| Dont Bitcoin | **568** |
+| Cités par les deux sources | 957 |
+| Apportés par OpenSanctions seule | 620 |
+| Apportés par OFAC seule | **0** |
+| Acceptés sans pouvoir être vérifiés | 13 |
+| Incohérences source / format signalées | 1 |
+
+### « Pourquoi deux sources, alors qu'OFAC n'en apporte aucune de plus ? »
+
+La question est légitime : OpenSanctions contient **100 %** des adresses
+publiées par le Trésor américain. Les 620 adresses supplémentaires viennent
+d'ailleurs — 614 du ministère de la Défense israélien (`il_mod_crypto`), 6 du
+Trésor français (`fr_tresor_gels_avoir`).
+
+On garde quand même la lecture directe d'OFAC, pour deux raisons.
+**La fraîcheur** : OpenSanctions moissonne les sources périodiquement, le Trésor
+publie en direct. **La détection de panne** : si le moissonneur d'OpenSanctions
+casse, on perdrait 957 adresses sans le savoir. Lire OFAC séparément donne un
+nombre à comparer — et un système de criblage de sanctions ne devrait pas
+dépendre d'un agrégateur unique pour la chose même qui justifie son existence.
+
+### Le réseau n'est pas fiable, et c'est mesuré
+
+| Observation | Valeur |
+|---|---|
+| Débit constaté vers OpenSanctions | 5 à 11 Mo/s |
+| Coupure sur un téléchargement de 350 Mo | 1 fois sur 4 essais |
+| Position de la coupure | 252,7 Mo |
+| Reprise par en-tête `Range` acceptée par le serveur | oui (`206 Partial Content`) |
+| Durée avec reprise | 752 s au lieu d'un échec |
+
+C'est cette mesure, et non une précaution de principe, qui justifie le
+mécanisme de reprise décrit en [DECISIONS.md](DECISIONS.md) § D5.
+
+### Absence de doublon, vérifiée
+
+Seconde exécution du pipeline sur la même journée, immédiatement après la
+première :
+
+```
+OFAC          957 portefeuilles -> {'matched': 957, 'upserted': 0, 'modified': 957}
+OpenSanctions 1577 portefeuilles -> {'matched': 1577, 'upserted': 0, 'modified': 1577}
+
+avant : 1577 portefeuilles
+apres : 1577 portefeuilles
+-> AUCUN DOUBLON
+```
+
+`upserted: 0` sur la seconde passe : aucune ligne n'a été créée en double.
+Reproduisez-le avec l'option `--idempotence` du script de démonstration.
+
+### Le criblage lui-même
+
+Les 568 adresses Bitcoin tiennent dans un ensemble Python de quelques dizaines
+de kilo-octets. Mesuré : **1 000 000 de tests d'appartenance en 0,056 s**, soit
+17,9 millions par seconde. Aucune base de données n'est interrogée par
+transaction — c'est ce qui rendra le criblage du flux temps réel possible sans
+infrastructure lourde.
+
+### Durée d'une exécution complète
+
+| Étape | Durée |
+|---|---|
+| Ingestion OFAC | 4,2 s |
+| Ingestion OpenSanctions | 58,3 s |
+| Pipeline complet, deux passes (démonstration `--idempotence`) | 316,7 s |
+
+### Le DAG, réellement exécuté
+
+Ces cinq tâches ne sont pas une capture d'écran d'intention : c'est l'état d'une
+exécution du 30/07/2026, déclenchée par l'ordonnanceur.
+
+```
+task_id                state    start_date                  end_date
+preparer_base          success  2026-07-30T09:19:08+00:00   2026-07-30T09:19:11+00:00
+ingerer_opensanctions  success  2026-07-30T09:19:13+00:00   2026-07-30T09:20:11+00:00
+ingerer_ofac           success  2026-07-30T09:52:21+00:00   2026-07-30T09:52:50+00:00
+purger_bronze          success  2026-07-30T09:52:51+00:00   2026-07-30T09:52:53+00:00
+consigner              success  2026-07-30T09:52:55+00:00   2026-07-30T09:52:57+00:00
+```
+
+Et le compte rendu que la tâche `consigner` a laissé dans MongoDB :
+
+```json
+{ "total_wallets": 1577,
+  "by_chain": { "BTC": 568, "TRX": 491, "USDT": 342, "ETH": 109, "LTC": 17,
+                "DOGE": 10, "XMR": 9, "BCH": 7, "DASH": 5, "ZEC": 5, "…": 1 },
+  "multi_source": 957, "with_disagreement": 1, "unvalidated": 13 }
+```
+
+C'est ce document qu'on consulte quand on se demande pourquoi la liste n'a pas
+bougé : il contient, pour chaque source, les octets lus, les rejets, les
+coupures réseau et la durée.
+
+---
+
+## 5. Le temps réel, mesuré
+
+### Ce que donne réellement le flux Bitcoin
+
+Relevé sur 838 transactions du flux `blockchain.info`, le 30/07/2026.
+
+| Mesure | Valeur |
+|---|---|
+| Débit | **2,0 à 3,6 transactions/s** |
+| Taille moyenne d'un message | 1 654 octets |
+| Taille maximale observée | **169 804 octets** |
+| Écart médian entre deux transactions | 511 ms |
+| Écart au 95ᵉ centile | 1 029 ms |
+| Adresses d'**entrée** décodées | **371 / 371 — 100 %** |
+| Adresses de **sortie** décodées | 374 / 729 — 51,3 % |
+
+**Les 48,7 % de sorties sans adresse ne sont pas un défaut.** Vérifié sur 256
+cas : ce sont **toutes** des sorties `OP_RETURN`, portant **zéro satoshi**.
+Ce sont des porteuses de données, qui ne peuvent recevoir aucun fonds par
+construction. La couverture des sorties qui transportent de la valeur est donc
+complète.
+
+### Performance de la chaîne complète
+
+Latence mesurée entre l'instant où le producteur reçoit le message et l'instant
+où le criblage rend son verdict — deux horodatages pris sur la même machine.
+
+| Mesure | Valeur |
+|---|---|
+| Débit soutenu en régime établi | 3,4 à 4,6 tx/s |
+| Débit en rattrapage de retard | **19 à 54 tx/s** |
+| Latence médiane | **57 ms** |
+| Latence p95 (60 dernières secondes) | **73 à 75 ms** |
+| Messages illisibles | **0** |
+
+> **Deux p95 sont publiés, et ce n'est pas une coquetterie.** Après un incident,
+> les messages rattrapés affichent une latence de 80 à 120 s — c'est exact, ils
+> ont réellement attendu. Mais ces valeurs restent dans la fenêtre de 5 000
+> échantillons pendant seize minutes. `latence_p95_ms` montre qu'un incident a
+> eu lieu ; `latence_p95_recente_ms` montre l'état courant. Les confondre ferait
+> croire que le système est lent alors qu'il traite en 57 ms.
+
+### Épreuve n°1 — coupure réseau complète du producteur
+
+Le conteneur est débranché du réseau Docker pendant 75 secondes.
+
+```
+13:22:05  flux interrompu (Connection to remote host was lost) — reconnexion dans 2 s  [n°1]
+13:22:07  flux interrompu (Temporary failure in name resolution) — reconnexion dans 4 s [n°2]
+13:22:11  flux interrompu (Temporary failure in name resolution) — reconnexion dans 8 s [n°3]
+13:22:19  flux interrompu (Temporary failure in name resolution) — reconnexion dans 16 s [n°4]
+          ── réseau rétabli ──
+13:22:36  connecte a wss://ws.blockchain.info/inv, abonnement aux transactions non confirmees
+13:22:42  678 transactions publiees | 2.43 tx/s | 4 reconnexion(s)
+13:23:43  967 transactions publiees | 2.84 tx/s | 4 reconnexion(s)
+```
+
+**Reconnexion 13 secondes après le rétablissement.** Le processus n'est jamais
+mort : `restart: unless-stopped` n'a pas eu à intervenir, c'est le code qui a
+tenu.
+
+### Épreuve n°2 — panne du consommateur, producteur maintenu
+
+Le service `criblage` est arrêté 90 secondes pendant que le producteur continue
+d'écrire dans Kafka.
+
+```
+GROUP     TOPIC    PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG
+criblage  tx.raw   0          7407            7407            0
+```
+
+Au redémarrage, le consommateur traite **574 transactions à 19 tx/s** — six fois
+le débit du flux — puis retombe à 3,3 tx/s une fois à jour. `LAG 0` : **aucune
+transaction perdue.**
+
+C'est cette épreuve, et rien d'autre, qui justifie Kafka dans ce projet. Avec
+une file en mémoire, ces 90 secondes de transactions auraient disparu.
+
+### Une alerte, réellement déclenchée
+
+24 transactions rejouées → **49 alertes en 3,0 secondes**. Extrait :
+
+```
+[6] sortie de fonds sanctionnes
+    adresse    : 1EpMiZkQVekM5ij12nMiEwttFPcDK9XhX6  (emetteur)
+    detenteur  : Xiaobing YAN
+    montant    : 128 000 000 sat (1.28000000 BTC)
+    transaction: c326d6af290eb42c6e690d6d57b6c60322ae6bd3910e4d4ebd48f336e485d880
+    origine    : rejeu   statut : confirmee
+    latence de detection : 107 ms
+```
+
+Cette transaction `c326d6af…` touche **trois** adresses sanctionnées à la fois —
+1,28 + 0,83 + 0,45 BTC. C'est une opération de regroupement où l'entité a balayé
+plusieurs de ses portefeuilles. Elle n'a pas été fabriquée : elle est dans la
+blockchain, et le criblage l'a trouvée seul.
+
+### Épreuve n°3 — la source d'historique tombe, non simulée
+
+Survenue **pendant la vérification finale**, ce qui en fait la meilleure preuve
+possible. `mempool.space` a cessé de répondre — délai dépassé à 30 s — alors que
+le flux Bitcoin tournait normalement (5,33 tx/s, aucune reconnexion) et que
+`blockchain.info` répondait en 1 s.
+
+```
+historique indisponible via mempool.space pour 12QtD5BF… (handshake operation timed out)
+rejeu de 12QtD5BF… (Xiaobing YAN) : 47 transactions disponibles via blockchain.info
+```
+
+**49 alertes — exactement le même résultat** qu'avec la source primaire. Le
+rejeu essaie deux sources et abandonne après trois échecs consécutifs avec un
+message nommant la cause, au lieu de parcourir 72 adresses à 45 s de délai
+chacune (54 minutes de blocage muet dans la première version).
+
+### Ce que la démonstration prouve, et ce qu'elle ne prouve pas
+
+Elle prouve que la chaîne fonctionne de bout en bout. Elle **ne prétend pas**
+que ces transactions viennent de se produire.
+
+Les adresses sanctionnées sont gelées, saisies ou abandonnées — c'est
+exactement l'effet recherché par une sanction. Sur les ~400 000 transactions
+Bitcoin quotidiennes, la probabilité qu'une des 568 adresses surveillées
+apparaisse pendant une soutenance de trente minutes est proche de zéro. Une
+plateforme qu'on ne peut pas voir alerter ne démontre rien.
+
+On rejoue donc de vraies transactions confirmées, récupérées via mempool.space.
+Chaque alerte issue du rejeu porte `origine: "rejeu"` en base : **elle ne peut
+pas être confondue** avec une détection en direct. Le compteur du script
+distingue explicitement les deux.
+
+---
+
+## 6. Le piège qu'on a trouvé — et qui vaut le détour
+
+Le fichier que tout le monde utilise pour la liste américaine est `sdn.csv`. Il
+n'a pas de colonne pour les adresses crypto : elles sont concaténées dans un
+champ de texte libre appelé `Remarks`. **Ce champ est coupé net à 1 000
+caractères.**
+
+Conséquence, mesurée sur le fichier réel :
+
+| | `sdn.csv` | `sdn.xml` |
+|---|---|---|
+| Mentions « Digital Currency Address » | 463 | **963** |
+| Portefeuilles exploitables | 445 | **957** |
+| Dont Bitcoin | 242 | **522** |
+| Adresses tranchées en plein milieu | 11 | 0 |
+
+Les entités tronquées sont exactement celles qui comptent, celles qui cumulent
+des dizaines d'adresses : HYDRA MARKET, BLENDER.IO, GARANTEX, CHATEX, SUEX.
+Et la coupure ne fait pas perdre une adresse par entité — elle fait perdre
+**tout ce qui suit le millième caractère**.
+
+**Comment on s'en est aperçu.** Le code vérifie la somme de contrôle de chaque
+adresse avant de l'accepter. Des adresses Bitcoin publiées par le Trésor
+américain échouaient à ce contrôle. Plutôt que de les jeter en silence, on a
+cherché pourquoi : elles étaient coupées. Le projet lit donc le XML.
+
+---
+
+## 7. Où regarder quand ça casse
+
+| Symptôme | Où regarder | Cause habituelle |
+|---|---|---|
+| `docker compose up` échoue sur un port | `docker compose ps`, `Get-NetTCPConnection -LocalPort 27018,8081` | Un service local occupe déjà le port. Copiez `.env.example` en `.env` et changez `MONGO_PORT` / `AIRFLOW_PORT`. |
+| L'interface Airflow ne répond pas | `docker compose logs airflow-webserver` | Démarrage encore en cours : comptez 60 s après `up`. |
+| Le DAG n'apparaît pas | `docker compose exec airflow-scheduler airflow dags list-import-errors` | Erreur de syntaxe dans le DAG, ou `PYTHONPATH` qui ne voit pas `/opt/airflow/src`. |
+| Une tâche Airflow échoue en boucle | Interface Airflow → tâche → *Logs* | Source injoignable. Le message dit combien d'octets avaient été lus avant l'abandon. |
+| La liste ne se met pas à jour | Collection `ingestion_runs` dans MongoDB | Chaque exécution y laisse son compte rendu : octets lus, rejets, coupures. |
+| **Aucune transaction n'arrive** | `docker compose logs producteur` | Cherchez `flux interrompu` : le producteur se reconnecte seul, avec une attente qui double. Si le message se répète sans fin, c'est la connexion Internet. |
+| **Aucune alerte ne se déclenche** | `docker compose logs criblage` | Comportement **normal** en direct : les adresses sanctionnées ne bougent quasiment plus (voir § 5). Utilisez `demo_phase2.py` pour en provoquer une. |
+| Le criblage ne voit pas la liste | `docker compose logs criblage \| grep "liste surveillee"` | Le DAG Airflow n'a pas encore tourné. Le consommateur recharge de lui-même toutes les 300 s. |
+| Le consommateur prend du retard | commande `LAG` ci-dessous | Retard normal après un redémarrage : il rattrape à ~19 tx/s. S'il ne diminue pas, regardez la mémoire de `criblage`. |
+| `producteur` ou `criblage` en `unhealthy` | `docker compose logs <service>` | La boucle n'a pas avancé depuis 120 s. C'est un blocage réel, pas un processus mort — Docker aurait déjà redémarré ce dernier. |
+| Le disque se remplit | `docker system df` | Purgez le bronze (`BRONZE_RETENTION_DAYS`), la rétention Kafka (`KAFKA_RETENTION_HOURS`), ou le cache de construction (`docker builder prune`). |
+
+### Regarder les données à la main
+
+```bash
+docker compose exec mongo mongosh sanctions_radar --eval "db.silver_sanctioned_wallets.countDocuments({chain:'BTC'})"
+```
+```bash
+docker compose exec mongo mongosh sanctions_radar --eval "db.alertes.find().sort({detectee_a:-1}).limit(3).pretty()"
+```
+```bash
+docker compose exec mongo mongosh sanctions_radar --eval "db.metriques_flux.find().sort({mesuree_a:-1}).limit(1).pretty()"
+```
+
+### Vérifier le retard du consommateur Kafka
+
+```bash
+docker compose exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --group criblage --describe
+```
+
+`LAG 0` signifie que le criblage est à jour. Un `LAG` qui grandit sans jamais
+redescendre est le seul vrai signal d'alarme de la chaîne temps réel.
+
+### Tout arrêter, tout effacer
+
+```bash
+docker compose down            # arrête, garde les données
+docker compose down -v         # arrête et supprime les données
+```
+
+---
+
+## 8. Organisation du dépôt
+
+```
+docker-compose.yml           les 7 services
+docker/airflow/              image Airflow (l'officielle + 3 dépendances)
+docker/streaming/            image des services de flux — 240 Mo, Python nu
+airflow/dags/
+  refresh_sanctions.py       le DAG quotidien
+
+src/sanctions_radar/
+  chains.py                  reconnaissance d'adresses — fonctions pures, testées
+  model.py                   le vocabulaire commun aux deux sources
+  http_stream.py             lecture HTTP : reprise sur coupure, confiance TLS
+  store.py                   MongoDB : bronze, silver, journal
+  pipeline.py                l'enchaînement, partagé par le DAG et la démo
+  sources/ofac.py            parseur du XML du Trésor américain
+  sources/opensanctions.py   parseur du flux FollowTheMoney
+
+  streaming/                 ── phase 2 ──
+    screening.py             LE criblage — fonctions pures, testées
+    bitcoin_ws.py            flux WebSocket, reconnexion, délai d'inactivité
+    producer.py              WebSocket → Kafka, enveloppe horodatée
+    consumer.py              Kafka → criblage → alertes, offsets manuels
+    alerts.py                écriture idempotente des alertes
+    metrics.py               débit et centiles de latence
+    replay.py                rejeu d'historique réel (mempool.space)
+    esplora.py               traduction de format — pure, testable partout
+    historique.py            deux sources d'historique, échec rapide
+    heartbeat.py             santé : la boucle avance-t-elle vraiment ?
+
+tests/                       152 tests, sur des données réellement sanctionnées
+  test_chains.py    (40)     reconnaissance et sommes de contrôle
+  test_ofac.py      (16)     parseur XML, dont la troncature du CSV
+  test_opensanctions.py (14) parseur FollowTheMoney
+  test_http_stream.py (12)   coupures réseau simulées
+  test_screening.py (25)     le criblage, dont son coût en temps constant
+  test_metrics.py   (13)     centiles, fenêtres, non-régressions
+  test_replay.py    (11)     traduction Esplora et chaîne complète
+  test_heartbeat.py (11)     détection d'une boucle bloquée
+  test_historique.py (10)    bascule de source et échec rapide
+
+scripts/
+  demo_phase1.py             les listes et l'absence de doublon
+  demo_phase2.py             le temps réel et les alertes
+  mesure_sources.py          les chiffres de la section 4
+DECISIONS.md                 les arbitrages, avec ce qui a été écarté
+```
+
+---
+
+## 9. Ce que le temps réel ne peut pas faire seul
+
+Une limite structurelle, dite tout de suite pour que la phase 3 ne parte pas
+dans le mur.
+
+Le flux des transactions non confirmées ne donne que ce qui passe **pendant
+qu'on écoute**. Il n'apporte aucun historique. Un graphe constitué de quelques
+heures d'écoute est un nuage de transactions sans lien entre elles : **il n'y a
+rien à propager.** La phase 2 le montre concrètement — le criblage direct
+fonctionne parfaitement et ne trouve rien, ce qui est le résultat attendu.
+
+**La parade**, vérifiée : l'historique complet d'une adresse est public et
+gratuit.
+
+```
+GET https://mempool.space/api/address/{adresse}/txs   →  200, 0,63 s, 47 transactions
+GET https://blockchain.info/rawaddr/{adresse}         →  200, 0,51 s
+```
+
+C'est déjà ce qu'utilise le rejeu de la phase 2. La phase 3 s'en servira pour
+amorcer le graphe avec l'historique réel des adresses sanctionnées, puis
+propagera la contamination dessus. Le flux direct garde tout son rôle : il
+alimente le débit, les métriques et la reprise sur coupure — et il finira par
+toucher le graphe, parce qu'à ce moment-là l'ensemble contaminé ne comptera
+plus 568 adresses mais plusieurs milliers.
+
+---
+
+## 10. Suite
+
+| Phase | Contenu | État |
+|---|---|---|
+| 1 | Socle Docker, ingestion des listes, rafraîchissement quotidien | **livrée** |
+| 2 | Flux Bitcoin temps réel, Kafka, criblage direct, alertes | **livrée** |
+| 3 | Graphe Neo4j amorcé par l'historique, contamination pondérée sur *n* sauts | à venir |
+| 4 | Tableau de bord, visualisation des alertes et des métriques | à venir |
+
+### État de la *Definition of Done*
+
+| Critère | État |
+|---|---|
+| `docker compose up -d` monte tout, sans étape manuelle | ✅ vérifié à froid, 62 s |
+| Le flux Bitcoin tourne en continu et survit à une coupure réseau | ✅ épreuve n°1, § 5 |
+| Une transaction sanctionnée déclenche une alerte visible | ✅ 49 alertes en 3,0 s, y compris source primaire tombée |
+| Airflow rafraîchit les listes tous les jours, sans doublon | ✅ `upserted: 0` |
+| Les métriques sont mesurées : débit, latence p95, alertes | ✅ § 5 |
+| La propagation de contamination remonte *n* sauts | ⏳ phase 3 |
+| `README.md` et `DECISIONS.md` écrits et à jour | ✅ |
+| Un inconnu peut rejouer la démonstration | ✅ deux scripts, § 2 |

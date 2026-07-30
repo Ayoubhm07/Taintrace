@@ -1,0 +1,291 @@
+# Sanctions Radar — phase 1 : ingestion des listes de sanctions.
+#
+# Quatre services, pas un de plus. Chacun repond a une contrainte precise :
+#   mongo      : stocker le bronze et le silver (JSON a schema variable)
+#   postgres   : base de metadonnees d'Airflow (imposee par Airflow)
+#   airflow-*  : planifier, journaliser et rejouer le rafraichissement quotidien
+#
+# Kafka et Neo4j n'apparaissent pas ici : ils n'ont rien a faire tant qu'il n'y
+# a pas de transactions a relier. Ils arriveront aux phases 2 et 3.
+#
+# Lancement :  docker compose up -d
+# Interface Airflow : http://localhost:8080
+
+x-airflow-common: &airflow-common
+  # Les trois services Airflow partagent une seule image, nommee explicitement.
+  # Sans nom, Compose en construit une par service et stocke trois images aux
+  # couches identiques.
+  #
+  # La directive `build` n'est PAS ici : elle est portee par le seul
+  # `airflow-init`. Declaree dans ce bloc partage, les trois services la
+  # reprendraient et Compose lancerait trois constructions en parallele qui
+  # tenteraient d'exporter le meme nom d'image — ce qui echoue avec
+  # « image already exists ». `airflow-init` demarrant avant les deux autres,
+  # l'image est prete quand ils en ont besoin.
+  image: sanctions-radar/airflow:1.0
+  environment: &airflow-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres/airflow
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    # Le DAG doit tourner sans qu'on aille l'activer a la main dans l'interface :
+    # c'est ce qui rend « docker compose up -d » reellement suffisant.
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+    AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "false"
+    # Vide par defaut, et c'est voulu : cette cle ne sert qu'a chiffrer les
+    # connexions et variables stockees par Airflow. Ce projet n'en stocke
+    # aucune. Committer une cle serait donner l'illusion d'un secret ; laisser
+    # vide est plus honnete. Definissez-la dans .env si vous ajoutez des
+    # identifiants dans Airflow.
+    AIRFLOW__CORE__FERNET_KEY: "${AIRFLOW_FERNET_KEY:-}"
+    # Le code metier est monte, pas copie : on le modifie sans reconstruire.
+    PYTHONPATH: /opt/airflow/src
+    MONGO_URI: mongodb://mongo:27017
+    MONGO_DB: sanctions_radar
+    BRONZE_RETENTION_DAYS: "${BRONZE_RETENTION_DAYS:-7}"
+  volumes:
+    - ./airflow/dags:/opt/airflow/dags:ro
+    - ./src:/opt/airflow/src:ro
+    - ./scripts:/opt/airflow/scripts:ro
+    - ./tests:/opt/airflow/tests:ro
+    - airflow-logs:/opt/airflow/logs
+  depends_on:
+    postgres:
+      condition: service_healthy
+    mongo:
+      condition: service_healthy
+  restart: unless-stopped
+
+services:
+  # --- Stockage metier -----------------------------------------------------
+  mongo:
+    image: mongo:7
+    # Publie uniquement sur la boucle locale : rien n'est joignable depuis le
+    # reseau. C'est ce qui permet de se passer d'authentification sans creer de
+    # faille — et donc de n'ecrire aucun mot de passe dans le depot.
+    #
+    # Port 27018 cote hote, et non 27017 : beaucoup de postes ont deja un
+    # MongoDB natif installe, et le conflit empechait `docker compose up` de
+    # demarrer. A l'interieur du reseau Docker, le port reste 27017.
+    ports:
+      - "127.0.0.1:${MONGO_PORT:-27018}:27017"
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    # Borne memoire : sur une machine a 23 Go partagee avec l'IDE et le
+    # navigateur, un Mongo sans limite prend tout le cache disponible.
+    mem_limit: 1g
+    restart: unless-stopped
+
+  # --- Metadonnees d'Airflow ----------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    # Aucun port publie : cette base n'est jamais jointe depuis l'hote. Les
+    # identifiants ci-dessus ne protegent donc rien d'accessible, ce ne sont
+    # pas des secrets.
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airflow"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 512m
+    restart: unless-stopped
+
+  # --- Airflow -------------------------------------------------------------
+  # Tache a execution unique : migre le schema et cree le compte d'interface.
+  # Les deux autres services attendent qu'elle soit terminee avec succes.
+  airflow-init:
+    <<: *airflow-common
+    # Seul service a porter la construction : voir la note dans x-airflow-common.
+    build:
+      context: .
+      dockerfile: docker/airflow/Dockerfile
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - |
+        airflow db migrate
+        airflow users create \
+          --username "${AIRFLOW_ADMIN_USER:-admin}" \
+          --password "${AIRFLOW_ADMIN_PASSWORD:-admin}" \
+          --firstname Sanctions --lastname Radar \
+          --role Admin --email admin@localhost || true
+        echo "initialisation terminee"
+    restart: "no"
+
+  airflow-scheduler:
+    <<: *airflow-common
+    command: scheduler
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "airflow jobs check --job-type SchedulerJob --hostname \"$${HOSTNAME}\""]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    mem_limit: 3g
+
+  # --- Chaine temps reel (phase 2) -----------------------------------------
+  # Kafka en mode KRaft : le broker assure lui-meme la coordination. Zookeeper
+  # n'existe plus depuis Kafka 3.3 et ajouterait un conteneur, 300 Mo d'image
+  # et un point de panne pour un projet mono-machine.
+  kafka:
+    image: apache/kafka:3.9.0
+    environment:
+      # Un seul noeud qui cumule les deux roles : il n'y a qu'une machine.
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      # Un seul broker : impossible de repliquer. Les valeurs par defaut (3)
+      # empecheraient la creation des sujets internes.
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      # Identifiant fixe : sans lui, chaque redemarrage formate un nouveau
+      # cluster et les offsets deja valides deviennent inutilisables.
+      CLUSTER_ID: "sanctions-radar-kraft-01"
+      # Le producteur cree `tx.raw` explicitement, avec la retention voulue.
+      # La creation automatique appliquerait sept jours de retention, soit
+      # environ 2,8 Go sur ce flux — que le disque ne permet pas.
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_RETENTION_HOURS: "${KAFKA_RETENTION_HOURS:-6}"
+      # 512 Mo par partition : plafond de securite si la retention temporelle
+      # ne suffisait pas.
+      KAFKA_LOG_RETENTION_BYTES: "536870912"
+      # Kafka reserve 1 Go de tas par defaut. Sur cette machine, ou tournent
+      # deja Airflow, PostgreSQL et MongoDB, 512 Mo suffisent largement a
+      # 3 messages par seconde.
+      KAFKA_HEAP_OPTS: "-Xmx512M -Xms512M"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+      start_period: 30s
+    mem_limit: 1g
+    restart: unless-stopped
+
+  # Producteur : flux WebSocket Bitcoin -> sujet Kafka `tx.raw`.
+  producteur:
+    # Seul service a porter la construction de l'image de flux. `criblage` la
+    # reutilise par son nom. Declarer `build` sur les deux ferait lancer a
+    # Compose deux constructions en parallele qui tenteraient d'exporter le meme
+    # nom d'image, ce qui echoue avec « image already exists » — panne
+    # rencontree et corrigee en phase 1 sur les services Airflow.
+    build:
+      context: .
+      dockerfile: docker/streaming/Dockerfile
+    image: &streaming-image sanctions-radar/streaming:1.0
+    command: python -m sanctions_radar.streaming.producer
+    environment: &streaming-env
+      PYTHONPATH: /app/src
+      KAFKA_BOOTSTRAP: kafka:9092
+      KAFKA_TOPIC_TX: "${KAFKA_TOPIC_TX:-tx.raw}"
+      KAFKA_RETENTION_HOURS: "${KAFKA_RETENTION_HOURS:-6}"
+      MONGO_URI: mongodb://mongo:27017
+      MONGO_DB: sanctions_radar
+      BITCOIN_WS_URL: "${BITCOIN_WS_URL:-wss://ws.blockchain.info/inv}"
+      WATCHLIST_REFRESH_S: "${WATCHLIST_REFRESH_S:-300}"
+    volumes:
+      - ./src:/app/src:ro
+      - ./scripts:/app/scripts:ro
+      - ./tests:/app/tests:ro
+    depends_on:
+      kafka:
+        condition: service_healthy
+    # Docker sait redemarrer un conteneur mort ; il ne sait rien d'une boucle
+    # bloquee, qui affiche `Up` comme une boucle saine. Le controle regarde donc
+    # l'age du dernier battement, pas l'existence du processus. Seuil de 120 s
+    # contre un ecart median de 511 ms entre deux transactions : aucun risque de
+    # declenchement a tort.
+    healthcheck:
+      test: ["CMD", "python", "-m", "sanctions_radar.streaming.heartbeat",
+             "producteur", "120"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    mem_limit: 512m
+    restart: unless-stopped
+
+  # Consommateur : criblage O(1) et ecriture des alertes.
+  criblage:
+    image: *streaming-image
+    command: python -m sanctions_radar.streaming.consumer
+    environment: *streaming-env
+    volumes:
+      - ./src:/app/src:ro
+      - ./scripts:/app/scripts:ro
+      - ./tests:/app/tests:ro
+    depends_on:
+      kafka:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+      # La liste surveillee doit exister avant qu'on puisse cribler quoi que ce
+      # soit : on attend qu'Airflow ait fini son initialisation.
+      airflow-init:
+        condition: service_completed_successfully
+    # Le consommateur bat a chaque tour de boucle, y compris quand aucun
+    # message n'arrive : c'est exactement le cas ou il faut distinguer
+    # « rien a faire » de « bloque ».
+    healthcheck:
+      test: ["CMD", "python", "-m", "sanctions_radar.streaming.heartbeat",
+             "criblage", "120"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    mem_limit: 512m
+    restart: unless-stopped
+
+  airflow-webserver:
+    <<: *airflow-common
+    command: webserver
+    # 8081 cote hote : le port 8080 est frequemment occupe (Tomcat, Oracle TNS,
+    # Jenkins...). L'interface reste sur 8080 dans le conteneur.
+    ports:
+      - "127.0.0.1:${AIRFLOW_PORT:-8081}:8080"
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    mem_limit: 2g
+
+volumes:
+  mongo-data:
+  postgres-data:
+  airflow-logs:
+  kafka-data:

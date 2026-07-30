@@ -1,0 +1,27 @@
+# Environnement local — ne doit jamais partir dans le depot.
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Airflow (logs et base locale, regeneres a chaque demarrage)
+airflow/logs/
+airflow/*.cfg
+airflow/*.db
+airflow/plugins/
+
+# Donnees telechargees. Le pipeline ne pose rien sur disque, mais un essai
+# manuel peut laisser un fichier : on l'empeche d'entrer dans l'historique
+# (le flux OpenSanctions pese 350 Mo).
+data/
+*.csv
+*.xml
+*.ftm.json
+
+# Editeurs
+.vscode/
+.idea/

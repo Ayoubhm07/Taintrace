@@ -1,0 +1,20 @@
+# Client Kafka de reference, maintenu par Confluent. Fondé sur librdkafka (C) :
+# il apporte l'idempotence du producteur et la validation manuelle des offsets,
+# les deux garanties sur lesquelles repose la reprise apres coupure.
+confluent-kafka==2.6.1
+
+# Client WebSocket synchrone. L'API bloquante convient exactement a une boucle
+# de lecture unique ; une bibliotheque asynchrone ajouterait une boucle
+# d'evenements pour aucun gain a 3 messages par seconde.
+websocket-client==1.8.0
+
+# Pilote MongoDB.
+pymongo==4.10.1
+
+# Magasin de racines de certification de Mozilla. Meme raison que pour Airflow :
+# l'image Debian embarque un instantane fige qui provoque des echecs TLS sur
+# certains serveurs. Voir src/sanctions_radar/http_stream.py.
+certifi==2024.12.14
+
+# Pour lancer la suite de tests dans l'environnement exact d'execution.
+pytest==8.3.4
