@@ -79,11 +79,19 @@ def normaliser_blockchain_info(tx: dict) -> dict:
     }
 
 
-def _via_mempool_space(adresse: str) -> list[dict]:
-    donnees = _get_json(f"{config.MEMPOOL_API}/address/{adresse}/txs")
-    if not isinstance(donnees, list):
-        return []
-    return [esplora_vers_blockchain_info(tx) for tx in donnees]
+def _via_esplora(base: str):
+    """Fabrique un lecteur pour n'importe quelle instance Esplora.
+
+    Esplora est l'API de reference du projet Blockstream. Plusieurs instances
+    publiques l'exposent avec des chemins identiques : en changer revient a
+    changer une URL de base. C'est ce qui rend le repli bon marche.
+    """
+    def lire(adresse: str) -> list[dict]:
+        donnees = _get_json(f"{base}/address/{adresse}/txs")
+        if not isinstance(donnees, list):
+            return []
+        return [esplora_vers_blockchain_info(tx) for tx in donnees]
+    return lire
 
 
 def _via_blockchain_info(adresse: str) -> list[dict]:
@@ -93,10 +101,22 @@ def _via_blockchain_info(adresse: str) -> list[dict]:
     return [normaliser_blockchain_info(tx) for tx in donnees.get("txs") or ()]
 
 
-# Ordre d'essai. mempool.space en premier : il renvoie les montants d'entree
-# resolus, ce que `rawaddr` ne garantit pas sur les transactions anciennes.
+# Ordre d'essai, etabli par mesure le 30/07/2026 et non par preference :
+#
+# | Source            | Etat ce jour-la              | Format   |
+# |-------------------|------------------------------|----------|
+# | blockstream.info  | 25/25 appels, 2,88 s median  | Esplora  |
+# | btcscan.org       | repond, meme sortie exacte   | Esplora  |
+# | mempool.space     | **injoignable**, 10/10 echecs| Esplora  |
+# | blockchain.info   | **429, Retry-After 86340 s** | natif    |
+#
+# Les deux dernieres restent dans la liste : leur indisponibilite du jour ne
+# vaut pas condamnation, et le mecanisme de repli ne coute rien quand la
+# premiere source repond.
 SOURCES = (
-    ("mempool.space", _via_mempool_space),
+    ("blockstream.info", _via_esplora(config.BLOCKSTREAM_API)),
+    ("btcscan.org", _via_esplora(config.BTCSCAN_API)),
+    ("mempool.space", _via_esplora(config.MEMPOOL_API)),
     ("blockchain.info", _via_blockchain_info),
 )
 

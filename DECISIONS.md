@@ -536,10 +536,132 @@ que quelqu'un remarque que les alertes ont cessé.
 
 ---
 
+---
+
+# Phase 3 — graphe et contamination
+
+## D26 — La règle du *haircut*, parce qu'elle conserve la valeur
+
+**Choix.** À chaque transaction, toutes les sorties héritent de la même part
+sale : `part = Σ(valeurᵢ × partᵢ) / Σ valeurᵢ`.
+
+**Écarté.** Le *poison* (une entrée sale ⇒ toutes les sorties 100 % sales) et
+le FIFO (doctrine britannique *Clayton's case*).
+
+**Pourquoi.** Le haircut est la seule règle qui **conserve la valeur sale** :
+un bitcoin sale entre, un bitcoin sale sort. Le poison en fabriquerait dix — un
+bitcoin sale mélangé à neuf propres produirait dix bitcoins sales, ce qui n'a
+aucun sens comptable et sur-signale massivement. Le FIFO exige un ordonnancement
+des UTXO que la blockchain ne fournit pas.
+
+Ce n'est pas une préférence esthétique : la conservation est **testée**
+(`test_taint.py::TestConservationDeLaValeur`), avec une contre-épreuve
+explicite montrant ce que le poison produirait.
+
+**Ce qui casse si on l'enlève.** Les alertes deviennent inexploitables : un
+service d'échange ayant reçu 0,001 BTC d'une adresse gelée apparaîtrait
+contaminé à 100 %, et aucun analyste ne suivrait ces pistes.
+
+---
+
+## D27 — Graphe biparti Adresse → Transaction → Adresse
+
+**Choix.** La transaction est un nœud à part entière.
+
+**Écarté.** Une arête directe `(:Adresse)-[:TRANSFERE {montant}]->(:Adresse)`,
+plus compacte et plus simple à interroger.
+
+**Pourquoi.** Une transaction Bitcoin prend *n* entrées et produit *m* sorties,
+et **rien dans le protocole ne dit quelle entrée a financé quelle sortie**. Les
+fonds sont mélangés dans un pot commun. Une arête directe entre deux adresses
+inventerait une attribution qui n'existe pas — et cette invention se
+propagerait ensuite dans tout le calcul de contamination.
+
+Le modèle biparti rend aussi le haircut naturel : on raisonne sur le pot
+commun, pas sur des paires.
+
+**Coût assumé.** Traverser un saut coûte deux arêtes, ce qui double la longueur
+des chemins Cypher (`*1..6` pour 3 sauts).
+
+---
+
+## D28 — Neo4j pour la preuve, Python pour le calcul
+
+**Choix.** Neo4j stocke le graphe et répond aux requêtes de chemin.
+L'algorithme de contamination est une fonction Python pure.
+
+**Écarté.** Calculer la contamination en Cypher, ce qui aurait « justifié »
+Neo4j plus franchement. Écarté aussi : se passer de Neo4j et tout faire en
+Python avec MongoDB (`$graphLookup` existe).
+
+**Pourquoi.** La contamination est une agrégation pondérée par la valeur avec
+un maximum sur les chemins : Cypher l'exprime mal et la teste encore plus mal.
+En Python pur, elle est couverte par **28 tests** sur des graphes écrits à la
+main dont chaque résultat est calculable de tête.
+
+Neo4j gagne sa place sur trois apports qu'aucune autre brique ne donne :
+les **requêtes de chemin à longueur variable** (qui produisent la pièce à
+conviction — par où l'argent est passé), la **persistance** d'un graphe qui
+coûte des minutes de réseau à construire, et la **visualisation** sur `:7474`.
+
+**L'objection retenue.** MongoDB sait faire du `$graphLookup`. Mais il ne sait
+pas dessiner, et le graphe biparti s'y exprime péniblement.
+
+---
+
+## D29 — Exploration guidée par la valeur contaminée
+
+**Choix.** À chaque saut, on propage la contamination sur ce qu'on connaît,
+puis on ne poursuit que les *n* adresses portant le plus de valeur contaminée.
+
+**Écarté.** Un parcours en largeur classique, qui explore tout.
+
+**Pourquoi.** Mesures du 30/07/2026 : facteur de branchement de **9,5**, débit
+soutenable de 0,26 appel/s. Une exploration aveugle à 3 sauts touche
+~2 888 adresses, soit **3,1 heures** d'appels réseau — hors de portée d'une
+démonstration, et inutile : la plupart de ces adresses ne reçoivent que
+quelques milliers de satoshis contaminés.
+
+Ce n'est pas une optimisation greffée après coup, c'est **la question métier
+elle-même** : un enquêteur suit l'argent, il ne suit pas des adresses au
+hasard. Conséquence directe et défendable : ce qu'on abandonne au plafond est
+toujours ce qui porte le moins d'argent sale.
+
+**Mesuré.** 3 sauts, 5 graines, plafond 25 : **135 secondes**, 499
+transactions, 6 071 adresses, 458 contaminées.
+
+**Ce qui casse si on l'enlève.** La démonstration passe de 2 minutes à 3 heures.
+
+---
+
+## D30 — Le maximum sur les chemins, et un seuil de coupure
+
+**Choix.** Une adresse atteinte par plusieurs chemins retient la part **la plus
+forte**. En dessous de 0,1 %, on cesse de propager.
+
+**Écarté.** La moyenne pondérée par la valeur reçue. Écarté aussi : aucun seuil.
+
+**Pourquoi le maximum.** Un analyste conformité cherche le **lien le plus
+fort** avec l'entité sanctionnée, pas une moyenne qui le diluerait. Comme le
+haircut ne fait que décroître le long d'un chemin, ce maximum est le chemin le
+moins dilué — la question exacte qu'on lui pose.
+
+**Pourquoi un seuil.** Sans lui, la contamination atteint la blockchain
+entière avec des parts infinitésimales. Une adresse à 0,0001 % n'est pas une
+piste, c'est du bruit — et la poursuivre coûte des heures de réseau.
+
+**Ce qu'on assume.** Aucune autorité ne publie de seuil réglementaire : 0,1 %
+est un choix. Il est paramétrable (`--seuil`) et sa valeur figure dans chaque
+compte rendu d'exécution, pour que personne ne le prenne pour une vérité.
+
+---
+
 ## Décisions différées
 
 | Sujet | Décision | Quand |
 |---|---|---|
-| Amorçage du graphe par l'historique des adresses sanctionnées | **Actée**, voir README § 9 | phase 3 |
-| Pondération de la contamination par la part de valeur transmise | **Actée** : une contamination binaire produit des alertes qu'aucun analyste ne suivrait | phase 3 |
-| Confirmation a posteriori des alertes du mempool | À trancher : faut-il revérifier qu'une transaction alertée a bien été minée ? | phase 3 |
+| Amorçage du graphe par l'historique | **Livré** — voir D29 | phase 3 ✅ |
+| Pondération de la contamination par la valeur | **Livré** — voir D26 | phase 3 ✅ |
+| Confirmation a posteriori des alertes du mempool | Toujours ouvert : faut-il revérifier qu'une transaction alertée a bien été minée ? | phase 4 |
+| Regroupement d'adresses (*clustering*) par heuristique de propriété commune | Écarté du périmètre : c'est un autre métier, et une heuristique fausse contaminerait des entités innocentes | — |
+| Tableau de bord des alertes et du graphe | À faire | phase 4 |

@@ -100,6 +100,43 @@ COLL_ALERTES = "alertes"
 COLL_TX_RETENUES = "tx_retenues"
 COLL_METRIQUES = "metriques_flux"
 
+# ==========================================================================
+# PHASE 3 — graphe et propagation de la contamination
+# ==========================================================================
+
+# Historique deja telecharge. Une adresse gelee ne bouge plus : conserver ses
+# transactions evite de repayer vingt minutes de reseau a chaque execution.
+COLL_CACHE_HISTORIQUE = "cache_historique"
+COLL_CONTAMINATIONS = "contaminations"
+COLL_GRAPHE_RUNS = "graphe_runs"
+
+# --- Neo4j ------------------------------------------------------------------
+NEO4J_URI = os.getenv("NEO4J_URI", "bolt://neo4j:7687")
+NEO4J_USER = os.getenv("NEO4J_USER", "neo4j")
+# Mot de passe d'un service qui n'ecoute que sur la boucle locale, dans un
+# reseau Docker prive, et qui ne contient aucune donnee personnelle. Neo4j
+# refuse de demarrer sans authentification : ce n'est donc pas un secret qu'on
+# choisit d'ecrire, c'est une contrainte de l'outil. Voir DECISIONS.md.
+NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "sanctions-radar-local")
+
+# --- Parametres de propagation ---------------------------------------------
+# Nombre de sauts par defaut. Mesure : 3 sauts couvrent ~2 900 adresses en
+# exploration aveugle, soit 3,1 h d'appels reseau. Le parcours guide par la
+# valeur contaminee ramene cela a quelques minutes.
+GRAPHE_SAUTS = int(os.getenv("GRAPHE_SAUTS", "3"))
+# Adresses poursuivies a chaque saut, les plus contaminees d'abord.
+GRAPHE_PLAFOND_PAR_SAUT = int(os.getenv("GRAPHE_PLAFOND_PAR_SAUT", "60"))
+# Part en deca de laquelle on cesse de propager : sous 0,1 %, ce n'est plus une
+# piste d'enquete mais du bruit.
+GRAPHE_SEUIL = float(os.getenv("GRAPHE_SEUIL", "0.001"))
+# Adresses sanctionnees utilisees comme point de depart. Toutes n'ont pas
+# d'historique ; on part des plus actives.
+GRAPHE_SEMENCES_MAX = int(os.getenv("GRAPHE_SEMENCES_MAX", "8"))
+# Pause entre deux appels reseau. blockstream.info n'impose pas de quota, mais
+# marteler une API publique gratuite serait discourtois.
+GRAPHE_PAUSE_S = float(os.getenv("GRAPHE_PAUSE_S", "0.3"))
+CACHE_HISTORIQUE_JOURS = int(os.getenv("CACHE_HISTORIQUE_JOURS", "7"))
+
 # --- Rejeu d'historique -----------------------------------------------------
 # Sert a rendre l'alerte demontrable : les adresses sanctionnees sont gelees ou
 # abandonnees, elles n'emettent quasiment plus rien en direct. On rejoue donc
@@ -110,6 +147,13 @@ MEMPOOL_API = os.getenv("MEMPOOL_API", "https://mempool.space/api")
 # flux Bitcoin tournait normalement. Une demonstration qui depend d'une seule
 # API gratuite est une demonstration qui ne se tiendra pas le jour venu.
 BLOCKCHAIN_INFO_API = os.getenv("BLOCKCHAIN_INFO_API", "https://blockchain.info")
+# Instances publiques de l'API Esplora (projet Blockstream). Mesure du
+# 30/07/2026 : blockstream.info a servi 25 appels sur 25 sans refus, mediane
+# 2,88 s, alors que mempool.space etait injoignable et que blockchain.info nous
+# avait bannis 24 h (429, Retry-After 86340). Quatre sources valent mieux
+# qu'une : c'est la difference entre une demonstration et un ecran fige.
+BLOCKSTREAM_API = os.getenv("BLOCKSTREAM_API", "https://blockstream.info/api")
+BTCSCAN_API = os.getenv("BTCSCAN_API", "https://btcscan.org/api")
 
 
 @dataclass(frozen=True)

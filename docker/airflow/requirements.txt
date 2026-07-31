@@ -9,6 +9,10 @@ pymongo==4.10.1
 # qu'elle fonctionne sur la machine. Voir src/sanctions_radar/http_stream.py.
 certifi==2024.12.14
 
+# Pilote Neo4j : le DAG de construction du graphe (phase 3) y charge le resultat
+# de l'exploration.
+neo4j==5.27.0
+
 # Pour pouvoir lancer la suite de tests dans le conteneur, avec l'environnement
 # exact de production plutot qu'avec celui de la machine de developpement.
 pytest==8.3.4

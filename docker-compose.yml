@@ -141,6 +141,43 @@ services:
       start_period: 60s
     mem_limit: 3g
 
+  # --- Graphe des transactions (phase 3) -----------------------------------
+  # Neo4j stocke le graphe biparti Adresse -> Transaction -> Adresse et repond
+  # aux requetes de chemin a longueur variable, qui produisent la PREUVE :
+  # « voici la chaine de transactions entre cette entite sanctionnee et ce
+  # beneficiaire ». L'algorithme de contamination, lui, reste en Python pur —
+  # une agregation ponderee par la valeur s'ecrit mal en Cypher, et une
+  # fonction pure se teste.
+  neo4j:
+    image: neo4j:5.26-community
+    environment:
+      # Neo4j refuse de demarrer sans authentification. Le service n'ecoute que
+      # sur la boucle locale et ne contient aucune donnee personnelle : cet
+      # identifiant ne protege rien d'accessible depuis le reseau.
+      NEO4J_AUTH: "neo4j/${NEO4J_PASSWORD:-sanctions-radar-local}"
+      NEO4J_ACCEPT_LICENSE_AGREEMENT: "yes"
+      # Bornes memoire explicites. Sans elles, Neo4j dimensionne son cache sur
+      # la memoire totale de la machine et prend plusieurs gigaoctets pour un
+      # graphe de quelques milliers de noeuds.
+      NEO4J_server_memory_heap_initial__size: "512m"
+      NEO4J_server_memory_heap_max__size: "512m"
+      NEO4J_server_memory_pagecache_size: "256m"
+    ports:
+      # Interface de visualisation. C'est elle qui permet de MONTRER une chaine
+      # de contamination a un jury plutot que de la decrire.
+      - "127.0.0.1:${NEO4J_HTTP_PORT:-7474}:7474"
+      - "127.0.0.1:${NEO4J_BOLT_PORT:-7687}:7687"
+    volumes:
+      - neo4j-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget --quiet --tries=1 --spider http://localhost:7474 || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 45s
+    mem_limit: 1g
+    restart: unless-stopped
+
   # --- Chaine temps reel (phase 2) -----------------------------------------
   # Kafka en mode KRaft : le broker assure lui-meme la coordination. Zookeeper
   # n'existe plus depuis Kafka 3.3 et ajouterait un conteneur, 300 Mo d'image
@@ -289,3 +326,4 @@ volumes:
   postgres-data:
   airflow-logs:
   kafka-data:
+  neo4j-data:

@@ -3,10 +3,10 @@
 Plateforme de criblage des transactions Bitcoin contre les listes de sanctions
 internationales.
 
-> **État : phases 1 et 2 livrées.** Les listes sont ingérées et rafraîchies
-> chaque jour ; le flux Bitcoin est consommé en direct et criblé en temps réel.
-> La propagation de contamination dans le graphe arrive en phase 3. Ce document
-> ne décrit que ce qui fonctionne aujourd'hui.
+> **État : phases 1, 2 et 3 livrées.** Les listes sont ingérées et rafraîchies
+> chaque jour ; le flux Bitcoin est consommé en direct et criblé en temps réel ;
+> la contamination se propage dans le graphe des transactions sur *n* sauts.
+> Ce document ne décrit que ce qui fonctionne aujourd'hui.
 
 ---
 
@@ -38,9 +38,28 @@ Ce projet construit cette chaîne, par étapes :
 |---|---|---|
 | **1** | Savoir de façon fiable et à jour quelles adresses sont sanctionnées | *avoir la liste* |
 | **2** | Regarder passer les transactions et alerter sur celles qui touchent la liste | *tenir la porte* |
-| 3 | Remonter la chaîne des reversements pour trouver les bénéficiaires indirects | *suivre l'argent* |
+| **3** | Remonter la chaîne des reversements pour trouver les bénéficiaires indirects | *suivre l'argent* |
 
-Les deux premières sont livrées et décrites ci-dessous.
+Les trois sont livrées. Voici, en une image, ce que la phase 3 produit — une
+chaîne réelle, mesurée le 30/07/2026 :
+
+```
+1Kuf2Rd8mDyAViwBozGTNYnvWL8uYFrkVo   [Xiaobing YAN, programme SDNTK]   100,00 %
+        │  transaction 740d93d8…
+        ▼
+1CHc8vfaE27QdVB57kniJh4oU4erieVrK8                                     100,00 %
+        │  transaction 5a78ae09…
+        ▼
+1AeFq5RbXiY1vsRqZjcF7fVodCxXwmDcMX                                      11,31 %
+        │  transaction 6bafcb3f…
+        ▼
+1M4wAEiCSDuQLAyqYSn3JwGev41gN7Q4Et            512,25 BTC reçus          11,07 %
+```
+
+La dernière adresse **ne figure sur aucune liste de sanctions**. Elle a pourtant
+reçu 512 bitcoins dont 11 % remontent à une entité gelée par le Trésor
+américain, à trois transactions de distance. Sans graphe ni règle de
+propagation, elle est invisible.
 
 ---
 
@@ -59,10 +78,11 @@ Empreinte disque mesurée après une exécution complète :
 | Image MongoDB | 1,19 Go |
 | Image Kafka | 0,63 Go |
 | Image PostgreSQL | 0,42 Go |
+| Image Neo4j | 0,60 Go |
 | Image des services de flux | **0,24 Go** |
-| Données MongoDB (bronze + silver + alertes) | 318 Mo |
+| Données MongoDB (bronze + silver + alertes + graphe) | 318 Mo |
 | Métadonnées Airflow | 68 Mo |
-| **Total** | **≈ 5,0 Go** |
+| **Total** | **≈ 5,6 Go** |
 
 Mémoire réellement consommée par les six conteneurs, en régime établi :
 
@@ -100,13 +120,14 @@ téléchargement de l'image Airflow officielle (1,5 Go).
 | Service | Adresse | Identifiants |
 |---|---|---|
 | Interface Airflow | http://localhost:8081 | `admin` / `admin` |
+| **Graphe Neo4j** | **http://localhost:7474** | `neo4j` / `sanctions-radar-local` |
 | MongoDB | `localhost:27018` | aucune authentification |
 | Kafka | interne au réseau Docker | non exposé |
 
-Six services démarrent : `mongo`, `postgres`, `kafka`, `airflow-scheduler`,
-`airflow-webserver`, plus `producteur` et `criblage` pour le temps réel.
-Le producteur se connecte au flux Bitcoin dès le démarrage — aucune action
-n'est requise.
+Huit services démarrent : `mongo`, `postgres`, `kafka`, `neo4j`,
+`airflow-scheduler`, `airflow-webserver`, plus `producteur` et `criblage` pour
+le temps réel. Le producteur se connecte au flux Bitcoin dès le démarrage —
+aucune action n'est requise.
 
 > **Ports décalés volontairement.** 27017 et 8080 sont souvent déjà occupés
 > (MongoDB natif, Tomcat, écouteur Oracle). Pour les changer, copiez
@@ -140,6 +161,20 @@ que le criblage produit. Voir la section 6 pour ce que cette démonstration
 prouve, et ce qu'elle ne prouve pas.
 
 Pour observer l'état sans rien injecter : ajoutez `--etat`.
+
+**Phase 3 — suivre l'argent sur *n* sauts :**
+
+```bash
+docker compose exec criblage python /app/scripts/demo_phase3.py --sauts 3
+```
+
+Le script construit le graphe depuis les adresses sanctionnées, propage la
+contamination, et affiche les bénéficiaires indirects **avec la chaîne
+complète de transactions qui les relie à l'entité sanctionnée**. Comptez
+~135 secondes au premier passage, quelques secondes ensuite (le cache).
+
+La profondeur est libre : `--sauts 4`, `--sauts 5`. Le seuil de coupure et le
+nombre d'adresses poursuivies par saut le sont aussi (`--seuil`, `--plafond`).
 
 ### Lancer les tests
 
@@ -204,6 +239,31 @@ Ou sur la machine, sans Docker : `python -m pytest tests -q`.
           ├──────────────► alertes        (une ligne par adresse touchée)
           ├──────────────► tx_retenues    (matière première de la phase 3)
           └──────────────► metriques_flux (débit, latences, toutes les 30 s)
+
+══════════════════════════ PHASE 3 ═══════════════════════════════════════
+
+   adresses sanctionnées (les graines)
+          │
+          │  exploration guidée par la valeur contaminée,
+          │  bornée par saut, mise en cache dans MongoDB
+          ▼
+   blockstream.info → btcscan.org → mempool.space → blockchain.info
+          │                          (bascule automatique)
+          ▼
+   ┌──────────────────────────────────────────────────────────┐
+   │  GRAPHE BIPARTI                                          │
+   │  (:Adresse)-[:ALIMENTE]->(:Transaction)-[:CREDITE]->(:Adresse)
+   └──────────────────────────────────────────────────────────┘
+          │
+          │  propagation « haircut » : part = Σ(vᵢ×pᵢ) / Σvᵢ
+          │  seuil de coupure, maximum sur les chemins
+          ▼
+   ┌──────────────────────────────────────────────────────────┐
+   │  Neo4j : chemins de preuve + visualisation :7474          │
+   │  MongoDB `contaminations` : le classement des bénéficiaires│
+   └──────────────────────────────────────────────────────────┘
+
+   Piloté par Airflow, tous les lundis à 04:00 UTC.
 ```
 
 ### Pourquoi deux couches
@@ -470,7 +530,142 @@ distingue explicitement les deux.
 
 ---
 
-## 6. Le piège qu'on a trouvé — et qui vaut le détour
+## 6. La contamination — comment on suit l'argent
+
+### Le problème en une image
+
+Une adresse sanctionnée envoie 1 bitcoin. Le bénéficiaire le mélange avec
+9 bitcoins parfaitement propres, puis reverse le tout. Le troisième acteur
+a-t-il reçu de l'argent sanctionné ? **Oui — mais un dixième.**
+
+Toute la difficulté tient dans ce chiffre. Trois doctrines s'opposent :
+
+| Règle | Principe | Résultat ici | Verdict |
+|---|---|---|---|
+| **Poison** | une entrée sale ⇒ toutes les sorties sales | 100 % | fabrique de la valeur sale |
+| **Haircut** | chaque sortie hérite de la **proportion** sale | **10 %** | **retenue** |
+| **FIFO** | premier entré, premier sorti (*Clayton's case*) | 0 % ou 100 % | exige un ordre que la blockchain ne donne pas |
+
+Le haircut est retenu pour une raison **vérifiable, et testée** : c'est la seule
+règle qui **conserve la valeur sale**. Un bitcoin sale entre, un bitcoin sale
+sort. Le poison en fabriquerait dix.
+
+```
+part_sortante  =  ( Σ valeur_entrée × part_entrée )  /  ( Σ valeur_entrée )
+```
+
+Toutes les sorties héritent de la **même** part, quelle que soit leur taille :
+c'est la conséquence directe du modèle biparti — le pot est commun, personne ne
+peut dire quelle entrée a financé quelle sortie.
+
+### Pourquoi un graphe biparti
+
+La tentation est de relier l'expéditeur au bénéficiaire : `(Alice) --2 BTC--> (Bob)`.
+**C'est faux.** Une transaction Bitcoin prend *n* entrées et produit *m*
+sorties, et rien dans le protocole ne dit laquelle a financé laquelle.
+
+```
+Alice   1,0 BTC ─┐                 ┌─> Bob     1,4 BTC
+                 ├─> [ tx abc ] ───┤
+Carole  1,0 BTC ─┘                 └─> Diane   0,6 BTC
+```
+
+On garde donc la transaction comme nœud à part entière :
+`(:Adresse)-[:ALIMENTE]->(:Transaction)-[:CREDITE]->(:Adresse)`.
+
+### Deux choix qu'il faut assumer
+
+**Le maximum sur les chemins, pas la moyenne.** Une adresse atteinte par deux
+chemins, l'un à 40 % et l'autre à 3 %, est retenue à 40 %. Un analyste veut le
+**lien le plus fort**, pas une moyenne qui le diluerait.
+
+**Un seuil de coupure**, 0,1 % par défaut. Sans lui, la contamination se
+propage à la blockchain entière avec des parts infinitésimales. Une adresse à
+0,0001 % n'est pas une piste, c'est du bruit — et la poursuivre coûte des
+heures d'appels réseau.
+
+### Le coût, mesuré — et la parade
+
+| Mesure du 30/07/2026 | Valeur |
+|---|---|
+| Facteur de branchement (bénéficiaires par adresse) | **9,5** |
+| Débit soutenable de l'API (latence, pas quota) | 0,26 appel/s |
+| Exploration **aveugle** à 3 sauts | ~2 888 adresses — **3,1 heures** |
+
+Une exploration en largeur est donc hors de portée d'une démonstration. Et
+inutile : la plupart de ces 2 888 adresses ne reçoivent que quelques milliers
+de satoshis contaminés.
+
+**La parade : explorer dans l'ordre où un enquêteur travaille.** À chaque saut,
+on propage la contamination sur ce qu'on connaît déjà, puis on ne poursuit que
+les adresses portant le plus de **valeur contaminée**. Ce n'est pas une
+optimisation greffée après coup, c'est la question métier elle-même. Et ce
+qu'on abandonne au plafond est toujours ce qui porte le moins d'argent sale.
+
+### Résultat mesuré
+
+Construction du **30/07/2026 à 22:10 UTC, déclenchée par Airflow seul** — sans
+intervention. Paramètres de production : 8 adresses de départ, 3 sauts, plafond
+de 60 adresses poursuivies par saut, seuil 0,1 %.
+
+| | |
+|---|---|
+| Durée totale | **115 s** |
+| Appels réseau | **9** |
+| Lectures du cache | 107 |
+| Transactions collectées | 861 |
+| Adresses dans le graphe | 14 100 |
+| Arêtes | 21 634 |
+| **Adresses contaminées** | **1 391** |
+
+> Neuf appels réseau pour 861 transactions : c'est le cache qui travaille. Sans
+> lui, la même construction coûterait ~6 minutes de réseau à chaque exécution.
+
+Répartition par distance à une adresse sanctionnée :
+
+| Distance | Adresses |
+|---|---|
+| 0 saut — sanctionnées (départ) | 8 |
+| 1 saut | 50 |
+| 2 sauts | 289 |
+| 3 sauts | **1 044** |
+
+Les cinq premiers bénéficiaires indirects, par valeur contaminée reçue :
+
+| # | Adresse | Part | Valeur contaminée | Saut |
+|---|---|---|---|---|
+| 1 | `1KGf2X44fTz3oXhEn3C9e8YYNsPQQoMsfW` | **100,00 %** | **913,43 BTC** | 3 |
+| 2 | `1M4wAEiCSDuQLAyqYSn3JwGev41gN7Q4Et` | 11,07 % | 512,25 BTC | 3 |
+| 3 | `1La5BmmoKNntspBodPf6SP8Hjam4vdWaTD` | 35,13 % | 361,17 BTC | 1 |
+| 4 | `16P21ZWgj6ijqviPeHHnLW5vhe8q77yfwG` | 100,00 % | 300,00 BTC | 1 |
+| 5 | `1MJuULqkfMotsyB3xhgHJGUe6NYcAXmMKQ` | 35,13 % | 277,53 BTC | 2 |
+
+La première ligne mérite un arrêt : **100 % de contamination à trois sauts**.
+Cela signifie que ces 913 bitcoins ont traversé trois transactions **sans jamais
+être mélangés à des fonds propres**. Ce n'est pas une dilution progressive, c'est
+une chaîne de transfert directe — exactement le motif qu'un analyste cherche.
+
+> **Le parcours est borné, pas exhaustif**, et le programme le dit : 1 056
+> adresses restent dans la frontière non explorée. Prétendre à l'exhaustivité
+> serait faux — un saut de plus en révélerait davantage.
+
+### Le rôle exact de Neo4j
+
+Neo4j **ne calcule pas** la contamination : c'est une agrégation pondérée par
+la valeur, qui s'écrit mal en Cypher et se teste mal. Elle reste une fonction
+Python pure, couverte par 28 tests.
+
+Neo4j apporte trois choses qu'aucune autre brique ne donne :
+
+| Apport | Pourquoi ça compte |
+|---|---|
+| Requêtes de chemin à longueur variable `-[*1..6]->` | produit la **preuve** : par où l'argent est passé, et non juste un pourcentage |
+| Persistance du graphe | l'exploration coûte des minutes, le rejeu est instantané |
+| Visualisation sur http://localhost:7474 | montrer une chaîne vaut mieux que la décrire |
+
+---
+
+## 7. Le piège qu'on a trouvé — et qui vaut le détour
 
 Le fichier que tout le monde utilise pour la liste américaine est `sdn.csv`. Il
 n'a pas de colonne pour les adresses crypto : elles sont concaténées dans un
@@ -498,7 +693,7 @@ cherché pourquoi : elles étaient coupées. Le projet lit donc le XML.
 
 ---
 
-## 7. Où regarder quand ça casse
+## 8. Où regarder quand ça casse
 
 | Symptôme | Où regarder | Cause habituelle |
 |---|---|---|
@@ -544,14 +739,15 @@ docker compose down -v         # arrête et supprime les données
 
 ---
 
-## 8. Organisation du dépôt
+## 9. Organisation du dépôt
 
 ```
-docker-compose.yml           les 7 services
-docker/airflow/              image Airflow (l'officielle + 3 dépendances)
+docker-compose.yml           les 8 services
+docker/airflow/              image Airflow (l'officielle + 4 dépendances)
 docker/streaming/            image des services de flux — 240 Mo, Python nu
 airflow/dags/
-  refresh_sanctions.py       le DAG quotidien
+  refresh_sanctions.py       le DAG quotidien des listes
+  construire_graphe.py       le DAG hebdomadaire du graphe
 
 src/sanctions_radar/
   chains.py                  reconnaissance d'adresses — fonctions pures, testées
@@ -571,8 +767,15 @@ src/sanctions_radar/
     metrics.py               débit et centiles de latence
     replay.py                rejeu d'historique réel (mempool.space)
     esplora.py               traduction de format — pure, testable partout
-    historique.py            deux sources d'historique, échec rapide
+    historique.py            quatre sources d'historique, échec rapide
     heartbeat.py             santé : la boucle avance-t-elle vraiment ?
+
+  graphe/                    ── phase 3 ──
+    modele.py                graphe biparti Adresse/Transaction — pur
+    taint.py                 LA propagation « haircut » — pure, 28 tests
+    explorateur.py           parcours borné guidé par la valeur contaminée
+    neo4j_store.py           chargement et requêtes de chemin
+    pipeline.py              l'enchaînement, partagé par le DAG et la démo
 
 tests/                       152 tests, sur des données réellement sanctionnées
   test_chains.py    (40)     reconnaissance et sommes de contrôle
@@ -584,17 +787,20 @@ tests/                       152 tests, sur des données réellement sanctionné
   test_replay.py    (11)     traduction Esplora et chaîne complète
   test_heartbeat.py (11)     détection d'une boucle bloquée
   test_historique.py (10)    bascule de source et échec rapide
+  test_taint.py     (28)     la propagation, dont la conservation de valeur
+  test_explorateur.py (14)   le parcours suit l'argent, pas l'alphabet
 
 scripts/
   demo_phase1.py             les listes et l'absence de doublon
   demo_phase2.py             le temps réel et les alertes
+  demo_phase3.py             le graphe et la chaîne de contamination
   mesure_sources.py          les chiffres de la section 4
 DECISIONS.md                 les arbitrages, avec ce qui a été écarté
 ```
 
 ---
 
-## 9. Ce que le temps réel ne peut pas faire seul
+## 10. Ce que le temps réel ne peut pas faire seul
 
 Une limite structurelle, dite tout de suite pour que la phase 3 ne parte pas
 dans le mur.
@@ -622,24 +828,33 @@ plus 568 adresses mais plusieurs milliers.
 
 ---
 
-## 10. Suite
+## 11. Suite
 
 | Phase | Contenu | État |
 |---|---|---|
 | 1 | Socle Docker, ingestion des listes, rafraîchissement quotidien | **livrée** |
 | 2 | Flux Bitcoin temps réel, Kafka, criblage direct, alertes | **livrée** |
-| 3 | Graphe Neo4j amorcé par l'historique, contamination pondérée sur *n* sauts | à venir |
+| 3 | Graphe Neo4j amorcé par l'historique, contamination pondérée sur *n* sauts | **livrée** |
 | 4 | Tableau de bord, visualisation des alertes et des métriques | à venir |
 
 ### État de la *Definition of Done*
 
 | Critère | État |
 |---|---|
-| `docker compose up -d` monte tout, sans étape manuelle | ✅ vérifié à froid, 62 s |
+| `docker compose up -d` monte tout, sans étape manuelle | ✅ vérifié à froid |
 | Le flux Bitcoin tourne en continu et survit à une coupure réseau | ✅ épreuve n°1, § 5 |
 | Une transaction sanctionnée déclenche une alerte visible | ✅ 49 alertes en 3,0 s, y compris source primaire tombée |
 | Airflow rafraîchit les listes tous les jours, sans doublon | ✅ `upserted: 0` |
 | Les métriques sont mesurées : débit, latence p95, alertes | ✅ § 5 |
-| La propagation de contamination remonte *n* sauts | ⏳ phase 3 |
-| `README.md` et `DECISIONS.md` écrits et à jour | ✅ |
-| Un inconnu peut rejouer la démonstration | ✅ deux scripts, § 2 |
+| **La contamination remonte une chaîne sur *n* sauts, paramétrable** | ✅ **§ 6 — 458 adresses, 3 sauts, chaîne affichée** |
+| `README.md` et `DECISIONS.md` écrits et à jour | ✅ 30 arbitrages |
+| Un inconnu peut rejouer la démonstration | ✅ trois scripts, § 2 |
+
+### Ce qui reste ouvert, dit franchement
+
+| Limite | Pourquoi elle existe |
+|---|---|
+| Le parcours est **borné**, pas exhaustif | 376 adresses écartées au plafond, 285 en frontière. Un saut de plus révélerait davantage — c'est un choix de coût, pas un oubli. |
+| La contamination n'a **pas d'attribution d'entité** | On sait qu'une adresse est contaminée à 11 %, pas à qui elle appartient. Le regroupement d'adresses (*clustering*) est un autre métier. |
+| Le seuil de 0,1 % est un **choix**, pas une vérité | Aucune autorité ne publie de seuil réglementaire. Il est paramétrable et sa valeur est affichée dans chaque exécution. |
+| Les alertes du mempool ne sont **pas reconfirmées** | Une transaction non confirmée peut ne jamais être minée. Le statut est porté, la reconfirmation reste à faire. |

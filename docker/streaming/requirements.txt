@@ -16,5 +16,10 @@ pymongo==4.10.1
 # certains serveurs. Voir src/sanctions_radar/http_stream.py.
 certifi==2024.12.14
 
+# Pilote Neo4j officiel. Sert a stocker le graphe biparti des transactions et a
+# recuperer les chemins de contamination — les requetes a longueur variable que
+# ni MongoDB ni Kafka ne savent faire.
+neo4j==5.27.0
+
 # Pour lancer la suite de tests dans l'environnement exact d'execution.
 pytest==8.3.4
