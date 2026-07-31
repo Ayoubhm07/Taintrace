@@ -1,25 +1,4 @@
-"""Persistance MongoDB : couche bronze, couche silver, journal d'execution.
 
-LE DECOUPAGE BRONZE / SILVER, ET A QUOI IL SERT VRAIMENT
---------------------------------------------------------
-* **Bronze** : la donnee telle que la source l'a publiee, datee du jour de
-  collecte. Aucune interpretation. Si demain on decouvre que le parseur d'OFAC
-  rate un format d'adresse, on corrige le parseur et on **rejoue le silver
-  depuis le bronze** — sans re-telecharger 350 Mo et sans avoir perdu ce que la
-  source disait ce jour-la (les listes de sanctions changent, l'historique ne
-  se rattrape pas).
-* **Silver** : la liste de criblage. Une ligne par couple (chaine, adresse),
-  peu importe combien de sources la citent.
-
-L'IDEMPOTENCE, QUI EST UNE EXIGENCE ET PAS UN CONFORT
------------------------------------------------------
-Le rafraichissement tourne tous les jours sur des listes qui bougent peu. Sans
-precaution, la meme adresse Bitcoin serait inseree 30 fois en un mois.
-Deux garde-fous, complementaires :
-  1. un index **unique** sur (chain, address) — la base refuse le doublon ;
-  2. des operateurs d'ecriture **idempotents** (`$setOnInsert`, `$addToSet`) —
-     rejouer la meme journee deux fois donne exactement le meme resultat.
-"""
 
 from __future__ import annotations
 

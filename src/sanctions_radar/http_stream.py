@@ -1,22 +1,4 @@
-"""Lecture HTTP en flux, avec reprise apres coupure.
 
-POURQUOI CE MODULE EXISTE
--------------------------
-Mesure du 29/07/2026, depuis la machine cible : le telechargement du flux
-OpenSanctions (350,3 Mo) a decroche une fois, a 252,7 Mo, sur un
-`TimeoutError` de lecture. Sans reprise, le DAG aurait echoue apres avoir
-consomme 4 minutes de reseau — et il aurait recommence a zero au retry suivant.
-
-La parade est le mecanisme standard du protocole HTTP : l'en-tete `Range`.
-On memorise le nombre d'octets deja lus, et on redemande la suite. Le serveur
-d'OpenSanctions repond bien `206 Partial Content` (verifie).
-
-CE QU'ON NE FAIT PAS
---------------------
-On n'ecrit jamais le fichier sur disque. La machine a 13 Go libres ; poser
-350 Mo par jour dans un volume Docker serait absurde alors qu'on ne garde au
-final que ~2 700 adresses, soit moins de 1 Mo. On lit, on filtre, on oublie.
-"""
 
 from __future__ import annotations
 

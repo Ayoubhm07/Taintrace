@@ -1,9 +1,4 @@
-"""Enchainement telechargement -> bronze -> silver, pour les deux sources.
 
-Ce module est appele par le DAG Airflow **et** par le script de demonstration.
-Il n'y a donc qu'une seule implementation du pipeline : ce qu'on montre au jury
-est exactement ce qui tourne en production.
-"""
 
 from __future__ import annotations
 

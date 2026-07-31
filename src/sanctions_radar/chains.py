@@ -1,25 +1,4 @@
-"""Reconnaissance et normalisation des adresses de portefeuilles crypto.
 
-POURQUOI CE MODULE EXISTE
--------------------------
-Mesure du 29/07/2026 sur la collection `sanctions` d'OpenSanctions :
-2 706 entites `CryptoWallet`, dont **1 303 sans champ `currency`** (48 %).
-Si on jetait ces 1 303 portefeuilles on perdrait la moitie de la liste ; si on
-les gardait sans savoir a quelle chaine ils appartiennent on criblerait des
-adresses Ethereum contre un flux Bitcoin. La seule issue est de deduire la
-chaine depuis le *format* de l'adresse.
-
-Ce module ne fait que ca, et il ne fait que des fonctions pures : pas d'I/O,
-pas d'etat, pas d'horloge. C'est ce qui le rend testable exhaustivement — et
-c'est le coeur du criblage, donc la partie qui doit etre juste.
-
-CE QUE CE MODULE NE PROMET PAS
-------------------------------
-Une adresse Bitcoin "historique" (commencant par 1 ou 3) est *bit pour bit*
-identique a une adresse Bitcoin Cash au format hérité : meme alphabet, meme
-octet de version, meme somme de controle. Aucun code au monde ne peut les
-distinguer. On renvoie BTC et on le documente, plutot que de pretendre.
-"""
 
 from __future__ import annotations
 

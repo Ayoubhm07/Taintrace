@@ -1,10 +1,4 @@
-"""Configuration du projet : tout par variables d'environnement, rien en dur.
 
-Regle tenue partout : aucune valeur d'infrastructure n'est ecrite dans le code
-metier. On lit l'environnement, on valide au demarrage, et on echoue tout de
-suite avec un message clair si quelque chose manque — plutot qu'au milieu d'un
-DAG a trois heures du matin.
-"""
 
 from __future__ import annotations
 

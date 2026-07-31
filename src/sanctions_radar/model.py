@@ -1,15 +1,4 @@
-"""Le vocabulaire commun du projet : ce qu'est un portefeuille sanctionne.
 
-OFAC et OpenSanctions ne publient pas du tout la meme chose. OFAC livre un CSV
-sans en-tete ou les adresses crypto sont noyees dans un champ de texte libre ;
-OpenSanctions livre du JSON structure au format FollowTheMoney. Les deux
-parseurs convergent vers le meme objet, defini ici une fois pour toutes.
-
-Ces objets sont **geles** (`frozen=True`) : une fois qu'un portefeuille est
-construit, personne ne peut le modifier a distance. Sur un pipeline ou la meme
-adresse traverse plusieurs etapes, c'est ce qui garantit qu'une etape ne
-corrompt pas silencieusement le travail de la precedente.
-"""
 
 from __future__ import annotations
 
