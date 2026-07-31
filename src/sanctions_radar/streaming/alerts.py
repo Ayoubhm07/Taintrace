@@ -252,14 +252,21 @@ def changer_statut(database, dossier_id: str, statut: str,
     return resultat.matched_count > 0
 
 
-def file_de_travail(database, limite: int = 20) -> list[dict]:
+def file_de_travail(database, limite: int = 20,
+                    inclure_classes: bool = False) -> list[dict]:
     """Dossiers a traiter, du plus urgent au moins urgent.
 
     Tri par gravite puis par recence : c'est l'ordre dans lequel un analyste
     doit ouvrir sa journee.
+
+    `inclure_classes` ramene les dossiers clos. Sans cette option, un dossier
+    classe disparaissait definitivement de l'interface, sans aucun moyen de le
+    consulter ni de le rouvrir — defaut signale le 31/07/2026. Un outil de
+    conformite doit pouvoir rendre compte de ce qu'il a ferme, et pourquoi.
     """
+    filtre: dict = {} if inclure_classes else {"statut": {"$ne": CLASSEE}}
     return list(database[config.COLL_DOSSIERS]
-                .find({"statut": {"$ne": CLASSEE}}, {"_id": 0})
+                .find(filtre, {"_id": 0})
                 .sort([("rang_gravite", ASCENDING),
                        ("derniere_alerte_a", DESCENDING)])
                 .limit(limite))

@@ -153,18 +153,29 @@ def chaine(database, params: dict, session_neo4j=None) -> tuple[int, dict]:
 
 
 def dossiers(database, params: dict) -> tuple[int, dict]:
-    """La file de travail : ce sur quoi un analyste ouvre sa journee."""
+    """La file de travail : ce sur quoi un analyste ouvre sa journee.
+
+    `tous=1` ramene aussi les dossiers classes. Sans cela, un dossier ferme
+    devenait invisible pour toujours — et un outil de conformite doit pouvoir
+    montrer ce qu'il a clos.
+    """
     limite = _entier(params, "limite", LIMITE_DEFAUT, LIMITE_MAX)
-    ouverts = module_alertes.file_de_travail(database, limite)
+    tous = _texte(params, "tous") == "1"
+    ouverts = module_alertes.file_de_travail(database, limite,
+                                             inclure_classes=tous)
     for dossier in ouverts:
         for cle in ("ouvert_a", "derniere_alerte_a", "modifie_a", "classee_a"):
             if isinstance(dossier.get(cle), datetime):
                 dossier[cle] = dossier[cle].isoformat()
+    total = database[config.COLL_DOSSIERS].count_documents({})
+    ouverts_total = database[config.COLL_DOSSIERS].count_documents(
+        {"statut": {"$ne": module_alertes.CLASSEE}})
     return 200, {
         "dossiers": ouverts,
-        "total_ouverts": database[config.COLL_DOSSIERS].count_documents(
-            {"statut": {"$ne": module_alertes.CLASSEE}}),
-        "total": database[config.COLL_DOSSIERS].count_documents({}),
+        "total_ouverts": ouverts_total,
+        "total_classes": total - ouverts_total,
+        "total": total,
+        "inclut_classes": tous,
     }
 
 

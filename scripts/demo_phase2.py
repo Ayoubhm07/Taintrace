@@ -81,9 +81,39 @@ def etat(database) -> None:
               "(le consommateur publie toutes les 30 s)")
 
 
+def reinitialiser(database) -> None:
+    """Efface alertes et dossiers pour que la demonstration soit rejouable.
+
+    POURQUOI CETTE OPTION EXISTE
+    -----------------------------
+    L'ecriture des alertes est idempotente : la cle unique est le `txid`. C'est
+    indispensable en exploitation — Kafka livre au moins une fois, et rejouer
+    un message ne doit pas creer une seconde alerte.
+
+    Mais le rejeu republie **toujours les memes** transactions historiques.
+    Consequence constatee le 31/07/2026 : au second passage, zero nouvelle
+    alerte, zero dossier rouvert, ecran inchange. La demonstration ne
+    fonctionnait donc qu'une seule fois — ce qui contredisait la promesse
+    « un inconnu peut rejouer la demonstration ».
+
+    Les deux besoins sont legitimes et opposes. On les separe : l'idempotence
+    reste la regle, et la remise a zero est un geste explicite, reserve a la
+    demonstration.
+    """
+    titre("REMISE A ZERO DE LA DEMONSTRATION")
+    alertes = database[config.COLL_ALERTES].count_documents({})
+    dossiers = database[config.COLL_DOSSIERS].count_documents({})
+    database[config.COLL_ALERTES].delete_many({})
+    database[config.COLL_DOSSIERS].delete_many({})
+    database[config.COLL_TX_RETENUES].delete_many({})
+    print(f"  {alertes} alerte(s) et {dossiers} dossier(s) effaces.")
+    print("  Seules les donnees de demonstration sont touchees : la liste de")
+    print("  criblage, le graphe et les metriques restent intacts.")
+
+
 def injecter(database) -> int:
     titre("REJEU DE TRANSACTIONS REELLES D'ADRESSES SANCTIONNEES")
-    print("  Source : mempool.space — transactions confirmees dans la blockchain.")
+    print("  Source : blockchain publique — transactions deja confirmees.")
     print("  Ces adresses figurent reellement sur la liste SDN du Tresor americain.\n")
 
     try:
@@ -124,9 +154,18 @@ def attendre_alertes(database, avant: int, attente_max_s: int = 90) -> None:
     if apres > avant:
         print(f"  -> {apres - avant} nouvelle(s) alerte(s) en {ecoule:.1f} s")
     else:
-        print(f"  -> aucune nouvelle alerte apres {ecoule:.0f} s.")
-        print("     Verifiez que le service `criblage` tourne : "
-              "docker compose logs criblage")
+        print(f"  -> aucune nouvelle alerte apres {ecoule:.0f} s.\n")
+        if avant:
+            # Cas de loin le plus frequent, et le plus deroutant : la
+            # demonstration a deja tourne, les transactions sont deja connues.
+            print(f"     CAUSE PROBABLE : ces {avant} alertes existent deja.")
+            print("     Le rejeu republie toujours les MEMES transactions, et")
+            print("     l'ecriture est idempotente : rien n'est cree deux fois.")
+            print("\n     Pour repartir de zero :")
+            print("       python scripts/demo_phase2.py --reinitialiser --rejeu")
+        else:
+            print("     Verifiez que le service `criblage` tourne :")
+            print("       docker compose logs criblage")
 
 
 def montrer_alertes(database, limite: int = 5) -> None:
@@ -189,6 +228,9 @@ def main() -> int:
                            help="afficher l'etat sans rien injecter")
     analyseur.add_argument("--rejeu", action="store_true",
                            help="injecter le rejeu sans afficher l'etat complet")
+    analyseur.add_argument("--reinitialiser", action="store_true",
+                           help="effacer alertes et dossiers avant de rejouer, "
+                                "pour que la demonstration reparte de zero")
     options = analyseur.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="  %(message)s")
@@ -202,6 +244,9 @@ def main() -> int:
             montrer_dossiers(database)
             return 0
 
+        if options.reinitialiser:
+            reinitialiser(database)
+
         if not options.rejeu:
             etat(database)
 
@@ -209,6 +254,7 @@ def main() -> int:
         if injecter(database):
             attendre_alertes(database, avant)
         montrer_alertes(database)
+        montrer_dossiers(database)
 
         if not options.rejeu:
             etat(database)

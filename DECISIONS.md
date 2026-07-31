@@ -952,6 +952,61 @@ pire qu'aucun contrôle : il transforme un pic passager en panne de déploiement
 
 ---
 
+## D41 — L'idempotence rendait la démonstration non rejouable
+
+**Le défaut, signalé par le founder le 31/07/2026.** Relancer
+`demo_phase2.py --rejeu` ne changeait **rien** à l'écran : 24 transactions
+publiées, **zéro nouvelle alerte**.
+
+**La cause.** L'écriture des alertes est idempotente — clé unique sur `txid`.
+C'est indispensable en exploitation : Kafka livre au moins une fois, et rejouer
+un message ne doit pas créer une seconde alerte. Mais le rejeu republie
+**toujours les mêmes** transactions historiques. Au second passage, tout est
+déjà connu, donc rien ne se crée.
+
+**Deux besoins légitimes et opposés**, et je n'en avais servi qu'un. Le README
+affirmait *« un inconnu peut rejouer la démonstration »* — **c'était faux, elle
+ne fonctionnait qu'une fois**.
+
+**Choix.** L'idempotence reste la règle. La remise à zéro devient un geste
+**explicite** : `--reinitialiser`. Elle n'efface que les données de
+démonstration — alertes, dossiers, transactions retenues — et laisse intactes
+la liste de criblage, le graphe et les métriques.
+
+**Écarté.** Rendre l'écriture non idempotente, ou ajouter un suffixe aléatoire
+aux `txid` rejoués. Les deux auraient cassé une garantie de production pour
+servir un besoin de démonstration.
+
+**Ajouté aussi.** Quand aucune alerte nouvelle n'apparaît alors que la base en
+contient déjà, le script **nomme la cause** et donne la commande — plutôt que
+de laisser l'utilisateur croire à une panne.
+
+**Vérifié.** `--reinitialiser --rejeu` : 16 alertes et 1 dossier effacés,
+24 transactions publiées, **16 nouvelles alertes en 3,0 s**, dossier
+*Xiaobing YAN* rouvert au statut « nouvelle ».
+
+---
+
+## D42 — Un dossier classé doit rester consultable
+
+**Le défaut.** Marquer un dossier « Classée » le faisait disparaître
+définitivement de l'interface. Aucun moyen de le consulter, aucun moyen de le
+rouvrir. Le founder s'est retrouvé avec des alertes visibles et « Aucun dossier
+ouvert » — sans explication.
+
+**Choix.** Un filtre « Tous, y compris classés », et un message d'état qui
+**nomme le nombre de dossiers classés** au lieu d'afficher un vide trompeur.
+
+**Pourquoi ça compte au-delà de l'ergonomie.** Un outil de conformité doit
+pouvoir rendre compte de ce qu'il a fermé, et pourquoi. « Nous avons classé ce
+dossier » est une réponse ; « le dossier a disparu » n'en est pas une. Le cycle
+de vie devient réellement réversible : classer, consulter, rouvrir.
+
+**Vérifié** de bout en bout dans le navigateur : classement → message explicite
+→ filtre → réouverture → retour dans la file de travail.
+
+---
+
 ## Décisions différées
 
 | Sujet | Décision | Quand |

@@ -1,0 +1,257 @@
+/* ==========================================================================
+   SANCTIONS RADAR — feuille de style unique
+   Aucune bibliotheque, aucune police distante. Les polices sont celles du
+   systeme : Segoe UI et Consolas sous Windows, equivalents ailleurs.
+   ========================================================================== */
+
+:root{
+  --fond:        #0a0b0d;
+  --surface:     #101216;
+  --surface-2:   #15181d;
+  --bord:        #1e222a;
+  --bord-fort:   #2a2f39;
+
+  --texte:       #e7e9ec;
+  --texte-2:     #8b929c;
+  --texte-3:     #575e6a;
+
+  /* Une seule couleur vive dans toute la palette : le danger. */
+  --refus:       #ff3b30;  --refus-fond:     #2a0f0e;
+  --alerte:      #ff8f0a;  --alerte-fond:    #2a1a06;
+  --vigilance:   #d9b02b;  --vigilance-fond: #241f08;
+  --ok:          #2f9e63;  --ok-fond:        #0d1f16;
+  --entite:      #9b6dff;
+
+  --r:         6px;
+  --interface: -apple-system, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --mono:      ui-monospace, "Cascadia Mono", Consolas, "SF Mono", monospace;
+}
+
+*{box-sizing:border-box; margin:0; padding:0}
+html{-webkit-text-size-adjust:100%}
+body{
+  background:var(--fond); color:var(--texte);
+  font-family:var(--interface); font-size:14px; line-height:1.5;
+  font-feature-settings:"tnum" 1;      /* chiffres a chasse fixe : colonnes alignees */
+  -webkit-font-smoothing:antialiased;
+  min-height:100vh;
+}
+.mono{font-family:var(--mono); font-variant-ligatures:none}
+button{font-family:inherit; font-size:inherit; cursor:pointer}
+
+/* ---------------- Barre superieure ---------------- */
+.barre{
+  display:flex; align-items:center; gap:22px; flex-wrap:wrap;
+  min-height:48px; padding:0 20px;
+  border-bottom:1px solid var(--bord); background:var(--surface);
+  position:sticky; top:0; z-index:20;
+}
+.marque{display:flex; align-items:center; gap:9px; font-weight:600; letter-spacing:-.01em; white-space:nowrap}
+.pastille{
+  width:9px; height:9px; border-radius:50%; background:var(--texte-3);
+  transition:background-color .3s ease, box-shadow .3s ease;
+}
+.pastille.vivant{
+  background:var(--refus); box-shadow:0 0 0 3px rgba(255,59,48,.16);
+  animation:pouls 2.4s ease-in-out infinite;
+}
+/* Animation composited-only : transform et opacity uniquement. */
+@keyframes pouls{0%,100%{transform:scale(1);opacity:1} 50%{transform:scale(1.35);opacity:.55}}
+
+.onglets{display:flex; gap:2px}
+.onglet{
+  background:none; border:0; padding:8px 13px; border-radius:5px;
+  color:var(--texte-2); font-size:13px; font-weight:500;
+  transition:color .12s ease, background-color .12s ease;
+}
+.onglet:hover{color:var(--texte); background:var(--surface-2)}
+.onglet.actif{color:var(--texte); background:var(--surface-2)}
+.badge{
+  display:inline-block; min-width:17px; padding:1px 5px; margin-left:4px;
+  border-radius:9px; background:var(--refus); color:#fff;
+  font-family:var(--mono); font-size:10px; font-weight:700; line-height:15px;
+}
+.badge:empty{display:none}
+
+.etats{display:flex; gap:16px; margin-left:auto; font-size:12px; color:var(--texte-2); flex-wrap:wrap}
+.etat{display:flex; align-items:center; gap:6px; white-space:nowrap}
+.etat b{color:var(--texte); font-family:var(--mono); font-weight:600}
+.point{width:6px; height:6px; border-radius:50%; background:var(--texte-3); flex:none}
+.point.vivant{background:var(--ok)}
+.point.mort{background:var(--refus)}
+
+/* ---------------- Mise en page ---------------- */
+.page{max-width:1180px; margin:0 auto; padding:26px 20px 80px}
+.vue{display:none}
+.vue.active{display:block; animation:apparition .18s ease-out}
+@keyframes apparition{from{opacity:0; transform:translateY(4px)} to{opacity:1; transform:none}}
+@media (prefers-reduced-motion:reduce){
+  .vue.active{animation:none}
+  .pastille.vivant{animation:none}
+}
+
+.titre-section{
+  font-size:11px; text-transform:uppercase; letter-spacing:.09em;
+  color:var(--texte-3); margin:0 0 10px; font-weight:600;
+}
+.aide{font-size:12px; color:var(--texte-3); margin-bottom:12px}
+
+/* ---------------- Recherche ---------------- */
+.recherche{position:relative; margin-bottom:12px}
+.recherche input{
+  width:100%; height:56px; padding:0 128px 0 18px;
+  background:var(--surface); border:1px solid var(--bord-fort); border-radius:var(--r);
+  color:var(--texte); font-family:var(--mono); font-size:15px; letter-spacing:-.2px;
+  transition:border-color .14s ease, box-shadow .14s ease;
+}
+.recherche input:focus{outline:none; border-color:#3a4150; box-shadow:0 0 0 3px rgba(90,100,120,.16)}
+.recherche input::placeholder{color:var(--texte-3)}
+.recherche button{
+  position:absolute; right:8px; top:8px; height:40px; padding:0 18px;
+  background:var(--texte); color:var(--fond); border:0; border-radius:5px;
+  font-size:13px; font-weight:600; transition:opacity .14s ease;
+}
+.recherche button:hover{opacity:.86}
+.recherche button:disabled{opacity:.45; cursor:wait}
+
+.exemples{display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:12px; color:var(--texte-3); margin-bottom:22px}
+.lien-exemple{
+  background:var(--surface-2); border:1px solid var(--bord); border-radius:4px;
+  padding:3px 9px; color:var(--texte-2); font-size:11px;
+  transition:color .12s ease, border-color .12s ease;
+}
+.lien-exemple:hover{color:var(--texte); border-color:var(--bord-fort)}
+
+/* ---------------- Verdict ---------------- */
+.verdict{border:1px solid var(--bord); border-radius:var(--r); background:var(--surface); overflow:hidden; margin-bottom:20px}
+.verdict-tete{display:flex; align-items:flex-start; gap:18px; padding:20px; border-left:3px solid var(--texte-3); background:var(--surface-2)}
+.verdict-mot{font-size:30px; font-weight:700; letter-spacing:-.02em; line-height:1.1; white-space:nowrap; color:var(--texte-2)}
+.verdict-consigne{font-size:13px; color:var(--texte-2); margin-top:5px}
+
+.v-refus     .verdict-tete{border-left-color:var(--refus);     background:var(--refus-fond)}
+.v-refus     .verdict-mot {color:var(--refus)}
+.v-alerte    .verdict-tete{border-left-color:var(--alerte);    background:var(--alerte-fond)}
+.v-alerte    .verdict-mot {color:var(--alerte)}
+.v-vigilance .verdict-tete{border-left-color:var(--vigilance); background:var(--vigilance-fond)}
+.v-vigilance .verdict-mot {color:var(--vigilance)}
+.v-ok        .verdict-tete{border-left-color:var(--ok);        background:var(--ok-fond)}
+.v-ok        .verdict-mot {color:var(--ok)}
+
+.verdict-corps{padding:18px 20px}
+.champs{display:grid; grid-template-columns:repeat(auto-fit,minmax(168px,1fr)); gap:16px 24px}
+.champ dt{font-size:11px; text-transform:uppercase; letter-spacing:.07em; color:var(--texte-3); margin-bottom:3px}
+.champ dd{font-size:14px; color:var(--texte)}
+.champ dd.gros{font-size:20px; font-weight:600; letter-spacing:-.01em}
+
+.etiquette{display:inline-block; padding:2px 7px; border-radius:3px; font-size:11px; font-weight:600; border:1px solid currentColor}
+.e-officielle{color:var(--refus)}
+.e-deduite{color:var(--entite)}
+
+.motif{margin-top:16px; padding:12px 14px; background:var(--surface-2); border:1px solid var(--bord); border-radius:5px; font-size:13px; color:var(--texte-2); line-height:1.55}
+
+/* ---------------- Chaine de contamination ---------------- */
+.chaine{border:1px solid var(--bord); border-radius:var(--r); background:var(--surface); padding:20px}
+.maillon{display:grid; grid-template-columns:26px 1fr; gap:14px}
+.rail{position:relative; display:flex; flex-direction:column; align-items:center}
+.noeud{width:11px; height:11px; border-radius:50%; margin-top:5px; border:2px solid var(--fond); flex:none; background:var(--alerte)}
+.noeud.source{background:var(--refus); box-shadow:0 0 0 3px rgba(255,59,48,.2)}
+.noeud.cible{box-shadow:0 0 0 3px rgba(255,143,10,.18)}
+.fil{width:1px; flex:1; background:linear-gradient(180deg,var(--bord-fort),var(--bord)); margin:4px 0}
+.contenu{padding-bottom:20px; min-width:0}
+.adresse{font-family:var(--mono); font-size:13px; color:var(--texte); word-break:break-all; line-height:1.4}
+.meta{display:flex; flex-wrap:wrap; gap:9px 16px; margin-top:5px; font-size:12px; color:var(--texte-2)}
+.part{font-family:var(--mono); font-weight:600; color:var(--alerte)}
+.part.pleine{color:var(--refus)}
+.entite-nom{color:var(--texte)}
+.virement{margin-top:9px; padding:9px 12px; background:var(--surface-2); border:1px solid var(--bord); border-radius:5px; display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap}
+.virement .txid{font-family:var(--mono); font-size:11px; color:var(--texte-3); word-break:break-all}
+.virement a{font-size:11px; color:var(--texte-2); text-decoration:none; border-bottom:1px solid var(--bord-fort); white-space:nowrap}
+.virement a:hover{color:var(--texte)}
+.bilan{margin-top:14px; padding-top:14px; border-top:1px solid var(--bord); display:flex; flex-wrap:wrap; gap:24px; font-size:12px; color:var(--texte-2)}
+.bilan b{color:var(--texte); font-family:var(--mono)}
+
+/* ---------------- Dossiers ---------------- */
+.grille-dossiers{display:grid; gap:12px}
+.dossier{border:1px solid var(--bord); border-left-width:3px; border-radius:var(--r); background:var(--surface); padding:16px 18px; display:grid; grid-template-columns:1fr auto; gap:14px; align-items:start}
+.dossier.g-critique{border-left-color:var(--refus)}
+.dossier.g-haute{border-left-color:var(--alerte)}
+.dossier.g-moyenne{border-left-color:var(--vigilance)}
+.dossier.g-basse{border-left-color:var(--texte-3)}
+.dossier h3{font-size:16px; font-weight:600; letter-spacing:-.01em; margin-bottom:5px}
+.dossier .chiffres{display:flex; flex-wrap:wrap; gap:8px 18px; font-size:12px; color:var(--texte-2)}
+.dossier .chiffres b{font-family:var(--mono); color:var(--texte)}
+.gravite{display:inline-block; padding:2px 8px; border-radius:3px; font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.05em}
+.g-critique .gravite{background:var(--refus-fond); color:var(--refus)}
+.g-haute .gravite{background:var(--alerte-fond); color:var(--alerte)}
+.g-moyenne .gravite{background:var(--vigilance-fond); color:var(--vigilance)}
+.g-basse .gravite{background:var(--surface-2); color:var(--texte-2)}
+.actions{display:flex; gap:6px; flex-wrap:wrap}
+.actions button{background:var(--surface-2); border:1px solid var(--bord); border-radius:4px; padding:5px 11px; color:var(--texte-2); font-size:12px; transition:color .12s ease, border-color .12s ease}
+.actions button:hover{color:var(--texte); border-color:var(--bord-fort)}
+.actions button.courant{color:var(--texte); border-color:var(--bord-fort); background:var(--bord)}
+
+/* ---------------- Flux d'alertes ---------------- */
+.flux{display:grid; gap:8px}
+.alerte-ligne{
+  border:1px solid var(--bord); border-left:3px solid var(--texte-3); border-radius:5px;
+  background:var(--surface); padding:11px 14px;
+  display:grid; grid-template-columns:auto 1fr auto; gap:14px; align-items:center;
+}
+.alerte-ligne.g-critique{border-left-color:var(--refus)}
+.alerte-ligne.g-haute{border-left-color:var(--alerte)}
+.alerte-ligne.g-moyenne{border-left-color:var(--vigilance)}
+.alerte-ligne.nouvelle{animation:entree .4s ease-out}
+@keyframes entree{from{opacity:0; transform:translateY(-6px)} to{opacity:1; transform:none}}
+@media (prefers-reduced-motion:reduce){.alerte-ligne.nouvelle{animation:none}}
+.alerte-ligne .sens{font-size:13px; color:var(--texte)}
+.alerte-ligne .detail{font-size:11px; color:var(--texte-3); font-family:var(--mono); word-break:break-all}
+.alerte-ligne .valeur{font-family:var(--mono); font-size:13px; font-weight:600; text-align:right; white-space:nowrap}
+
+/* ---------------- Graphe ---------------- */
+.entete-graphe{display:flex; justify-content:space-between; align-items:flex-end; gap:16px; flex-wrap:wrap; margin-bottom:12px}
+.bascule{display:flex; border:1px solid var(--bord); border-radius:5px; overflow:hidden}
+.bascule button{background:var(--surface); border:0; padding:7px 15px; color:var(--texte-2); font-size:12px; transition:color .12s ease, background-color .12s ease}
+.bascule button.actif{background:var(--surface-2); color:var(--texte)}
+.cadre-graphe{position:relative; border:1px solid var(--bord); border-radius:var(--r); background:var(--surface); overflow:hidden}
+#toile{display:block; width:100%; height:min(66vh,620px); cursor:grab}
+#toile:active{cursor:grabbing}
+.legende{position:absolute; left:14px; bottom:12px; display:flex; gap:14px; flex-wrap:wrap; font-size:11px; color:var(--texte-2); pointer-events:none}
+.legende span{display:flex; align-items:center; gap:5px}
+.pt{width:8px; height:8px; border-radius:50%; display:inline-block}
+.pt.sanctionnee{background:var(--refus)}
+.pt.entite{background:var(--entite)}
+.pt.forte{background:var(--alerte)}
+.pt.moyenne{background:var(--vigilance)}
+.infobulle{
+  position:absolute; pointer-events:none; z-index:5;
+  background:var(--surface-2); border:1px solid var(--bord-fort); border-radius:5px;
+  padding:9px 11px; font-size:12px; max-width:280px; box-shadow:0 6px 22px rgba(0,0,0,.5);
+}
+.infobulle .a{font-family:var(--mono); font-size:11px; color:var(--texte); word-break:break-all}
+.infobulle .l{color:var(--texte-3); font-size:11px; margin-top:4px}
+
+/* ---------------- Metriques ---------------- */
+.cartes{display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; margin-bottom:22px}
+.carte{border:1px solid var(--bord); border-radius:var(--r); background:var(--surface); padding:16px 18px}
+.carte dt{font-size:11px; text-transform:uppercase; letter-spacing:.07em; color:var(--texte-3); margin-bottom:6px}
+.carte dd{font-family:var(--mono); font-size:26px; font-weight:600; letter-spacing:-.02em}
+.carte .unite{font-size:13px; color:var(--texte-3); font-weight:400; margin-left:3px}
+.cadre-courbe{border:1px solid var(--bord); border-radius:var(--r); background:var(--surface); padding:16px 18px; margin-bottom:14px}
+.cadre-courbe svg{width:100%; height:160px; display:block; overflow:visible}
+
+/* ---------------- Etats transverses ---------------- */
+.vide, .erreur, .chargement{
+  border:1px dashed var(--bord-fort); border-radius:var(--r);
+  padding:26px; text-align:center; color:var(--texte-3); font-size:13px;
+}
+.erreur{border-style:solid; border-color:var(--refus); color:var(--refus); background:var(--refus-fond)}
+
+@media (max-width:760px){
+  .barre{padding:8px 14px; gap:12px}
+  .etats{width:100%; margin-left:0; order:3}
+  .verdict-tete{flex-direction:column; gap:10px}
+  .verdict-mot{font-size:26px}
+  .dossier{grid-template-columns:1fr}
+  .alerte-ligne{grid-template-columns:1fr; gap:6px}
+  .alerte-ligne .valeur{text-align:left}
+}

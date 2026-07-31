@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sanctions Radar</title>
+<meta name="description" content="Criblage des transactions Bitcoin contre les listes de sanctions internationales.">
+<!-- Aucune police, aucune bibliotheque, aucune image chargee depuis le reseau.
+     La politique de securite du contenu envoyee par le serveur l'interdit. -->
+<link rel="stylesheet" href="/app.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='10' fill='%23ff3b30'/></svg>">
+</head>
+<body>
+
+<header class="barre">
+  <div class="marque"><span class="pastille" id="pastille"></span>SANCTIONS RADAR</div>
+
+  <nav class="onglets" role="tablist">
+    <button class="onglet actif" data-vue="verification" role="tab">Vérification</button>
+    <button class="onglet" data-vue="dossiers" role="tab">Dossiers <span class="badge" id="badge-dossiers"></span></button>
+    <button class="onglet" data-vue="graphe" role="tab">Graphe</button>
+    <button class="onglet" data-vue="metriques" role="tab">Métriques</button>
+  </nav>
+
+  <div class="etats" id="etats">
+    <div class="etat"><span class="point" id="point-flux"></span><span id="etat-flux">connexion…</span></div>
+    <div class="etat">flux <b id="etat-debit">—</b> tx/s</div>
+    <div class="etat">p95 <b id="etat-p95">—</b> ms</div>
+    <div class="etat">surveillées <b id="etat-surveillees">—</b></div>
+  </div>
+</header>
+
+<main class="page">
+
+  <!-- ================= VERIFICATION ================= -->
+  <section class="vue active" id="vue-verification">
+    <form class="recherche" id="formulaire">
+      <input id="saisie" class="mono" autocomplete="off" spellcheck="false"
+             placeholder="Collez une adresse Bitcoin…" aria-label="Adresse à vérifier">
+      <button type="submit" id="bouton-verifier">Vérifier</button>
+    </form>
+
+    <div class="exemples">
+      <span>Essayez&nbsp;:</span>
+      <button class="lien-exemple mono" data-adresse="12QtD5BFwRsdNsAZY76UVE1xyCGNTojH9h">une adresse sanctionnée</button>
+      <button class="lien-exemple mono" data-adresse="1KGf2X44fTz3oXhEn3C9e8YYNsPQQoMsfW">913 BTC contaminés à 100 %</button>
+      <button class="lien-exemple mono" data-adresse="1M4wAEiCSDuQLAyqYSn3JwGev41gN7Q4Et">contamination partielle</button>
+      <button class="lien-exemple mono" data-adresse="1NNX32J8prJSai3PHV3aiWs4mW9GPfNqcF">révélée par co-dépense</button>
+    </div>
+
+    <div id="resultat"></div>
+  </section>
+
+  <!-- ================= DOSSIERS ================= -->
+  <section class="vue" id="vue-dossiers">
+    <div class="entete-graphe">
+      <h2 class="titre-section" style="margin:0">File de travail — les alertes regroupées par entité</h2>
+      <div class="bascule" role="group" aria-label="Filtre des dossiers">
+        <button class="actif" id="filtre-ouverts">À traiter</button>
+        <button id="filtre-tous">Tous, y compris classés</button>
+      </div>
+    </div>
+    <div id="liste-dossiers" class="grille-dossiers"></div>
+
+    <h2 class="titre-section" style="margin-top:28px">Alertes en direct</h2>
+    <p class="aide">Une alerte par transaction. Les nouvelles apparaissent sans rechargement.</p>
+    <div id="flux-alertes" class="flux"></div>
+  </section>
+
+  <!-- ================= GRAPHE ================= -->
+  <section class="vue" id="vue-graphe">
+    <div class="entete-graphe">
+      <div>
+        <h2 class="titre-section" style="margin:0">Propagation de la contamination</h2>
+        <p class="aide" id="legende-graphe">chargement…</p>
+      </div>
+      <div class="bascule" role="group" aria-label="Mode d'affichage">
+        <button class="actif" id="mode-2d">Plan radial</button>
+        <button id="mode-3d">Volume 3D</button>
+      </div>
+    </div>
+    <div class="cadre-graphe">
+      <canvas id="toile" aria-label="Graphe de contamination"></canvas>
+      <div class="legende">
+        <span><i class="pt sanctionnee"></i>sanctionnée</span>
+        <span><i class="pt entite"></i>même entité</span>
+        <span><i class="pt forte"></i>&gt; 50 %</span>
+        <span><i class="pt moyenne"></i>&lt; 50 %</span>
+      </div>
+      <div class="infobulle" id="infobulle" hidden></div>
+    </div>
+  </section>
+
+  <!-- ================= METRIQUES ================= -->
+  <section class="vue" id="vue-metriques">
+    <h2 class="titre-section">Débit et latence, mesurés en continu</h2>
+    <div class="cartes" id="cartes-metriques"></div>
+    <div class="cadre-courbe">
+      <h3 class="titre-section">Débit — 6 dernières heures</h3>
+      <svg id="courbe-debit" viewBox="0 0 800 160" preserveAspectRatio="none" role="img"
+           aria-label="Courbe de débit"></svg>
+    </div>
+    <div class="cadre-courbe">
+      <h3 class="titre-section">Latence p95 — 6 dernières heures</h3>
+      <svg id="courbe-latence" viewBox="0 0 800 160" preserveAspectRatio="none" role="img"
+           aria-label="Courbe de latence"></svg>
+    </div>
+  </section>
+
+</main>
+
+<script type="module" src="/app.js"></script>
+</body>
+</html>

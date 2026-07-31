@@ -157,8 +157,15 @@ créé.
 **Phase 2 — voir une alerte se déclencher :**
 
 ```bash
-docker compose exec producteur python /app/scripts/demo_phase2.py
+docker compose exec producteur python /app/scripts/demo_phase2.py --reinitialiser --rejeu
 ```
+
+> **Pourquoi `--reinitialiser`.** Le rejeu republie toujours les **mêmes**
+> transactions historiques, et l'écriture des alertes est idempotente : au
+> second passage, rien n'est recréé et l'écran ne bouge pas. `--reinitialiser`
+> efface les alertes et dossiers de démonstration pour repartir de zéro. La
+> liste de criblage, le graphe et les métriques ne sont pas touchés.
+> Voir [DECISIONS.md](DECISIONS.md) § D41.
 
 Le script publie dans Kafka de **vraies transactions** d'adresses réellement
 sanctionnées par l'OFAC, récupérées depuis la blockchain, et montre les alertes
