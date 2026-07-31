@@ -3,9 +3,10 @@
 Plateforme de criblage des transactions Bitcoin contre les listes de sanctions
 internationales.
 
-> **État : phases 1, 2 et 3 livrées.** Les listes sont ingérées et rafraîchies
+> **État : phases 1 à 4 livrées.** Les listes sont ingérées et rafraîchies
 > chaque jour ; le flux Bitcoin est consommé en direct et criblé en temps réel ;
-> la contamination se propage dans le graphe des transactions sur *n* sauts.
+> la contamination se propage dans le graphe sur *n* sauts ; et **une interface
+> web** rend le tout utilisable — http://localhost:8090.
 > Ce document ne décrit que ce qui fonctionne aujourd'hui.
 
 ---
@@ -119,15 +120,19 @@ téléchargement de l'image Airflow officielle (1,5 Go).
 
 | Service | Adresse | Identifiants |
 |---|---|---|
+| **L'interface** | **http://localhost:8090** | aucune |
 | Interface Airflow | http://localhost:8081 | `admin` / `admin` |
 | **Graphe Neo4j** | **http://localhost:7474** | `neo4j` / `sanctions-radar-local` |
 | MongoDB | `localhost:27018` | aucune authentification |
 | Kafka | interne au réseau Docker | non exposé |
 
-Huit services démarrent : `mongo`, `postgres`, `kafka`, `neo4j`,
-`airflow-scheduler`, `airflow-webserver`, plus `producteur` et `criblage` pour
-le temps réel. Le producteur se connecte au flux Bitcoin dès le démarrage —
+Neuf services démarrent : `mongo`, `postgres`, `kafka`, `neo4j`,
+`airflow-scheduler`, `airflow-webserver`, `producteur`, `criblage` et
+`interface`. Le producteur se connecte au flux Bitcoin dès le démarrage —
 aucune action n'est requise.
+
+> **Ouvrez http://localhost:8090.** C'est par là qu'on montre le projet.
+> Le reste — Airflow, Neo4j — sert à l'exploitation, pas à la démonstration.
 
 > **Ports décalés volontairement.** 27017 et 8080 sont souvent déjà occupés
 > (MongoDB natif, Tomcat, écouteur Oracle). Pour les changer, copiez
@@ -476,6 +481,63 @@ transaction perdue.**
 C'est cette épreuve, et rien d'autre, qui justifie Kafka dans ce projet. Avec
 une file en mémoire, ces 90 secondes de transactions auraient disparu.
 
+### Les alertes : des faits, et des dossiers
+
+**Le défaut corrigé.** Première version : une ligne d'alerte par **adresse**
+touchée. Mesure : **49 alertes pour 16 transactions**, dont une transaction en
+générant 57 à elle seule. Un analyste qui voit 57 lignes pour un seul virement
+cesse de regarder l'outil.
+
+**Le modèle à deux niveaux :**
+
+| | Unité | Clé | Répond à |
+|---|---|---|---|
+| **Alerte** | une transaction | `txid` | *que s'est-il passé ?* |
+| **Dossier** | une entité | nom du détenteur | *sur quoi dois-je travailler ?* |
+
+Vérifié sur le même jeu de données : **49 → 16 alertes → 1 dossier.**
+
+```
+gravite    entite            alertes   valeur exposee              statut
+--------------------------------------------------------------------------
+critique   Xiaobing YAN           16   287.64968477 BTC            nouvelle
+```
+
+**Les quatre niveaux de gravité :**
+
+| Niveau | Condition | Réaction attendue |
+|---|---|---|
+| `CRITIQUE` | une adresse **de la liste officielle** est impliquée | blocage immédiat, obligation légale |
+| `HAUTE` | valeur exposée ≥ 1 BTC | traitement dans la journée |
+| `MOYENNE` | valeur exposée ≥ 0,01 BTC | traitement dans la semaine |
+| `BASSE` | en dessous | revue par lots |
+
+`CRITIQUE` ignore volontairement le montant : 600 satoshis vers une adresse
+publiée par une autorité engagent une obligation légale. C'est aussi ce qui
+distingue les **8 adresses officielles** des **26 déduites** par co-dépense —
+même risque, mais seules les premières déclenchent `CRITIQUE`.
+
+**La notification.** Avant, une alerte était une ligne de journal : *si personne
+ne regarde, personne ne sait*. Désormais chaque dossier dépassant le seuil part
+sur deux canaux :
+
+```json
+{"horodatage": "2026-07-31T01:48:41Z", "dossier": "entite:xiaobing-yan",
+ "gravite": "critique", "entite": "Xiaobing YAN", "alertes": 16,
+ "valeur_exposee_btc": 287.64968477, "statut": "nouvelle", "adresses": [...]}
+```
+
+| Canal | État | Pourquoi |
+|---|---|---|
+| Fichier `dossiers.jsonl` | **actif** | ne dépend d'aucun service, survit au redémarrage, n'importe quel outil sait suivre un fichier |
+| Crochet HTTP | désactivé par défaut | fourni sans être imposé — aucun service externe n'est requis |
+
+Pour le consulter :
+
+```bash
+docker compose exec criblage tail -5 /var/alertes/dossiers.jsonl
+```
+
 ### Une alerte, réellement déclenchée
 
 24 transactions rejouées → **49 alertes en 3,0 secondes**. Extrait :
@@ -649,6 +711,62 @@ une chaîne de transfert directe — exactement le motif qu'un analyste cherche.
 > adresses restent dans la frontière non explorée. Prétendre à l'exhaustivité
 > serait faux — un saut de plus en révélerait davantage.
 
+### Suivre l'argent ne suffit pas — la co-dépense
+
+La propagation décrite plus haut suit **l'argent**. Elle manque donc les
+adresses qu'une entité sanctionnée **possède** mais vers lesquelles elle n'a
+jamais rien envoyé directement.
+
+**Le principe.** Pour dépenser un bitcoin, il faut signer avec la clé privée
+qui le contrôle. Si une transaction consomme des fonds venant de deux adresses,
+c'est que **les deux clés étaient dans le même portefeuille**. Ce n'est pas une
+corrélation statistique, c'est une contrainte cryptographique.
+
+**Ce que ça a corrigé.** Mesure du 31/07/2026 : **26 adresses** co-signaient
+avec une adresse OFAC, dont **quatre que le système classait à 0 % de
+contamination**.
+
+| Adresse | Avant | Après | Verdict du produit |
+|---|---|---|---|
+| `1NNX32J8prJSai3PHV3aiWs4mW9GPfNqcF` | 0,00 % | **100 %** | RIEN TROUVÉ → **ALERTE** |
+| `1QJpBDssSJcgyLUwbeiwidSb8wqA3Xa4cW` | 0,00 % | **100 %** | RIEN TROUVÉ → **ALERTE** |
+| `13rdxcGzgvBjZKTP2j1maALK6nkyK22Dk3` | 0,00 % | **100 %** | RIEN TROUVÉ → **ALERTE** |
+| `1EMgX4EjinCJAJvRFBSUFtixrtaCN8fZFN` | 0,00 % | **100 %** | RIEN TROUVÉ → **ALERTE** |
+
+Toutes appartiennent à *Xiaobing YAN*. C'étaient des **faux négatifs** — le
+défaut le plus grave possible pour un outil de conformité, et c'est le système
+lui-même qui les a révélés.
+
+### Le piège de la co-dépense : le CoinJoin
+
+Il existe **un** cas où cette heuristique donne une réponse fausse. Dans un
+**CoinJoin**, des inconnus mettent volontairement leurs fonds en commun pour
+brouiller les pistes — chacun signe sa propre entrée, les clés ne sont pas dans
+le même portefeuille.
+
+Appliquer le regroupement à un CoinJoin reviendrait à déclarer que des dizaines
+d'inconnus forment une seule entité, et à **contaminer des innocents**.
+
+On les détecte à leur signature — au moins 3 entrées et au moins 3 sorties d'un
+montant **exactement** identique, ce qui n'arrive jamais par hasard — et on les
+exclut. **8 CoinJoin écartés** sur la dernière construction.
+
+> Le seuil est à 3 sorties égales et non 2 : un paiement et son rendu de monnaie
+> peuvent tomber juste. Mieux vaut exclure à tort une transaction ordinaire que
+> fusionner à tort des inconnus.
+
+### Ce que le système distingue — et ne confond jamais
+
+| | Nombre | Nature |
+|---|---|---|
+| `Sanctionnee` | **8** | publiée par une autorité — un **fait** |
+| `MemeEntite` | **26** | déduite par co-dépense — une **inférence** |
+| `FortementContaminee` | 896 | calcul de propagation |
+| `Contaminee` | 487 | calcul de propagation |
+
+Le niveau de risque des 26 est le même que celui des 8. **L'affirmation ne l'est
+pas.** Le système ne doit jamais faire dire à l'OFAC ce qu'il n'a pas écrit.
+
 ### Le rôle exact de Neo4j
 
 Neo4j **ne calcule pas** la contamination : c'est une agrégation pondérée par
@@ -665,7 +783,97 @@ Neo4j apporte trois choses qu'aucune autre brique ne donne :
 
 ---
 
-## 7. Le piège qu'on a trouvé — et qui vaut le détour
+## 7. L'interface
+
+**http://localhost:8090** — quatre écrans, aucune installation.
+
+| Écran | Pour qui | Ce qu'il montre |
+|---|---|---|
+| **Vérification** | le commerçant | on colle une adresse, on obtient un verdict et le chemin de l'argent |
+| **Dossiers** | l'analyste conformité | la file de travail, les alertes qui tombent en direct |
+| **Graphe** | tous | la propagation, en plan radial ou en volume |
+| **Métriques** | le jury | débit et latence, mesurés en continu |
+
+### Ce qu'elle pèse
+
+| | |
+|---|---|
+| Dépendances Python ajoutées | **0** — `http.server` de la bibliothèque standard |
+| Paquets npm | **0** — aucune étape de build |
+| Image Docker supplémentaire | **0 Mo** — réutilise l'image de flux |
+| **Premier chargement** | **49,6 Ko** (HTML + CSS + JS) |
+| Three.js, chargé **au clic** sur « Volume 3D » | 675,4 Ko |
+| Requête réseau sortante | **0**, imposé par en-tête `Content-Security-Policy` |
+
+Les polices sont celles du système — Segoe UI et Consolas sous Windows. Aucune
+n'est téléchargée : **le site fonctionne hors ligne**, ce qui compte le jour
+d'une soutenance dans une salle au Wi-Fi capricieux.
+
+### Le parcours de démonstration — 10 minutes
+
+**① Le problème (1 min)** — écran *Vérification*, cliquez sur
+« une adresse sanctionnée ».
+
+> Verdict **REFUS** en 15 ms. *« Cette adresse est sur la liste du Trésor
+> américain. C'est le cas facile : n'importe quel outil le détecte. »*
+
+**② Le vrai problème (2 min)** — cliquez sur « 913 BTC contaminés à 100 % ».
+
+> Verdict **ALERTE**, 100 %, 3 virements, réponse en 11 ms. La chaîne complète
+> s'affiche : *Xiaobing YAN [LISTE OFAC]* → 3 transactions → l'adresse vérifiée.
+>
+> *« Cette adresse n'est sur aucune liste. Aucune banque ne la refuserait. Et
+> pourtant 913 bitcoins qu'elle détient viennent d'une entité gelée, en trois
+> virements et sans aucun mélange. »*
+>
+> Cliquez un lien blockstream : **la preuve est publique et vérifiable.**
+
+**③ Le faux négatif corrigé (1 min)** — cliquez sur « révélée par co-dépense ».
+
+> *« Cette adresse était classée propre par ma première version. Elle a
+> co-signé une transaction avec une adresse sanctionnée — donc la même personne
+> détient les deux clés. Mon système a révélé sa propre faille. »*
+
+**④ Le temps réel (2 min)** — onglet *Dossiers*.
+
+> 16 alertes regroupées en 1 dossier, gravité critique, 287,65 BTC exposés.
+> *« Une alerte par transaction, pas par adresse : sinon un seul virement en
+> générait 57. »* Changez le statut d'un dossier : le cycle de vie est tracé.
+>
+> Laissez tourner : les alertes apparaissent **sans rechargement**.
+
+**⑤ L'ampleur (2 min)** — onglet *Graphe*.
+
+> Plan radial : un anneau par saut, 200 adresses les plus contaminées sur 1 404.
+> Survolez un point. Puis basculez en **Volume 3D** : la profondeur porte la
+> distance à une adresse sanctionnée.
+
+**⑥ La preuve que ça tourne (2 min)** — onglet *Métriques*.
+
+> Débit, latence médiane et p95, courbes sur 6 heures. *« Tout vient de la base.
+> Aucune valeur n'est figée. »*
+
+### Les routes de l'API
+
+| Route | Rend |
+|---|---|
+| `GET /api/etat` | compteurs du bandeau |
+| `GET /api/verifier?adresse=…` | le verdict — `directe=0` limite aux niveaux 1 et 2 |
+| `GET /api/chaine?adresse=…` | le chemin de preuve depuis Neo4j |
+| `GET /api/dossiers` | la file de travail |
+| `GET /api/alertes?limite=…&depuis=…` | alertes récentes |
+| `GET /api/metriques` | série sur 6 heures |
+| `GET /api/graphe?limite=…` | nœuds et arêtes, borné à 200 |
+| `GET /api/dossier/statut?dossier=…&statut=…` | fait avancer un dossier |
+| `GET /api/flux` | flux d'événements — les alertes poussées en direct |
+
+Toute saisie est validée à la frontière : longueur, caractères, **et somme de
+contrôle**. Une adresse mal saisie est refusée **avant** de déclencher le moindre
+appel réseau sortant.
+
+---
+
+## 8. Le piège qu'on a trouvé — et qui vaut le détour
 
 Le fichier que tout le monde utilise pour la liste américaine est `sdn.csv`. Il
 n'a pas de colonne pour les adresses crypto : elles sont concaténées dans un
@@ -693,7 +901,7 @@ cherché pourquoi : elles étaient coupées. Le projet lit donc le XML.
 
 ---
 
-## 8. Où regarder quand ça casse
+## 9. Où regarder quand ça casse
 
 | Symptôme | Où regarder | Cause habituelle |
 |---|---|---|
@@ -739,7 +947,7 @@ docker compose down -v         # arrête et supprime les données
 
 ---
 
-## 9. Organisation du dépôt
+## 10. Organisation du dépôt
 
 ```
 docker-compose.yml           les 8 services
@@ -763,7 +971,9 @@ src/sanctions_radar/
     bitcoin_ws.py            flux WebSocket, reconnexion, délai d'inactivité
     producer.py              WebSocket → Kafka, enveloppe horodatée
     consumer.py              Kafka → criblage → alertes, offsets manuels
-    alerts.py                écriture idempotente des alertes
+    alerts.py                alertes, dossiers, cycle de vie
+    gravite.py               les 4 niveaux — pur, testé
+    notifications.py         file sur disque + crochet HTTP optionnel
     metrics.py               débit et centiles de latence
     replay.py                rejeu d'historique réel (mempool.space)
     esplora.py               traduction de format — pure, testable partout
@@ -773,9 +983,19 @@ src/sanctions_radar/
   graphe/                    ── phase 3 ──
     modele.py                graphe biparti Adresse/Transaction — pur
     taint.py                 LA propagation « haircut » — pure, 28 tests
+    cluster.py               co-dépense + garde-fou CoinJoin — pur, 19 tests
     explorateur.py           parcours borné guidé par la valeur contaminée
     neo4j_store.py           chargement et requêtes de chemin
+    verification.py          LE produit : un verdict sur une adresse
     pipeline.py              l'enchaînement, partagé par le DAG et la démo
+
+  web/                       ── phase 4 ──
+    routes.py                les 8 routes — fonctions pures, testées sans serveur
+    serveur.py               colle HTTP, bibliothèque standard, zéro dépendance
+
+web/                         l'interface — aucun npm, aucun build
+  index.html · app.css · app.js · graphe3d.js
+  vendor/three.module.min.js chargé au clic sur « Volume 3D »
 
 tests/                       152 tests, sur des données réellement sanctionnées
   test_chains.py    (40)     reconnaissance et sommes de contrôle
@@ -789,6 +1009,9 @@ tests/                       152 tests, sur des données réellement sanctionné
   test_historique.py (10)    bascule de source et échec rapide
   test_taint.py     (28)     la propagation, dont la conservation de valeur
   test_explorateur.py (14)   le parcours suit l'argent, pas l'alphabet
+  test_cluster.py   (19)     co-dépense, transitivité, exclusion des CoinJoin
+  test_alertes.py   (22)     regroupement, gravité, notifications
+  test_api.py       (30)     validation aux frontières, bornes, routes
 
 scripts/
   demo_phase1.py             les listes et l'absence de doublon
@@ -800,7 +1023,7 @@ DECISIONS.md                 les arbitrages, avec ce qui a été écarté
 
 ---
 
-## 10. Ce que le temps réel ne peut pas faire seul
+## 11. Ce que le temps réel ne peut pas faire seul
 
 Une limite structurelle, dite tout de suite pour que la phase 3 ne parte pas
 dans le mur.
@@ -828,14 +1051,14 @@ plus 568 adresses mais plusieurs milliers.
 
 ---
 
-## 11. Suite
+## 12. Suite
 
 | Phase | Contenu | État |
 |---|---|---|
 | 1 | Socle Docker, ingestion des listes, rafraîchissement quotidien | **livrée** |
 | 2 | Flux Bitcoin temps réel, Kafka, criblage direct, alertes | **livrée** |
 | 3 | Graphe Neo4j amorcé par l'historique, contamination pondérée sur *n* sauts | **livrée** |
-| 4 | Tableau de bord, visualisation des alertes et des métriques | à venir |
+| 4 | Interface web : vérification, dossiers, graphe, métriques | **livrée** |
 
 ### État de la *Definition of Done*
 

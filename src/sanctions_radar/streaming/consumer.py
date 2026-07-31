@@ -51,6 +51,10 @@ class ListeSurveillee:
         self.periode_s = periode_s
         self.adresses: frozenset[str] = frozenset()
         self.detenteurs: dict[str, str] = {}
+        # Adresses reellement publiees par une autorite. Seules celles-ci
+        # declenchent une gravite CRITIQUE : elles engagent une obligation
+        # legale, contrairement a celles deduites par co-depense.
+        self.officielles: frozenset[str] = frozenset()
         self._dernier_chargement = 0.0
         self.recharger(force=True)
 
@@ -68,8 +72,11 @@ class ListeSurveillee:
         sortantes = len(self.adresses - nouvelles)
         self.adresses = nouvelles
         self.detenteurs = alerts.charger_detenteurs(self.database, self.chaine)
-        log.info("liste surveillee : %d adresses %s (+%d, -%d)",
-                 len(self.adresses), self.chaine, entrantes, sortantes)
+        self.officielles = alerts.charger_officielles(self.database, self.chaine)
+        log.info("liste surveillee : %d adresses %s (+%d, -%d), "
+                 "dont %d sur liste officielle",
+                 len(self.adresses), self.chaine, entrantes, sortantes,
+                 len(self.officielles))
         return True
 
 
@@ -176,20 +183,23 @@ def _traiter(database, message, surveillees: ListeSurveillee,
     if alerte is None:
         return
 
-    nouvelles = alerts.enregistrer_alerte(
-        database, alerte, transaction, origine, latence_s, surveillees.detenteurs,
+    compte_rendu = alerts.traiter(
+        database, alerte, transaction, origine, latence_s,
+        surveillees.detenteurs, surveillees.officielles,
         statut_confirmation=enveloppe.get("statut_confirmation",
                                           alerts.NON_CONFIRMEE))
     alerts.retenir_transaction(database, transaction, origine)
 
-    if nouvelles:
-        for correspondance in alerte.correspondances:
-            log.warning(
-                "ALERTE | %s | %s | %s | %d satoshi | detenteur : %s | tx %s",
-                alerte.sens, correspondance.role, correspondance.adresse,
-                correspondance.valeur_satoshi,
-                surveillees.detenteurs.get(correspondance.adresse, "inconnu"),
-                alerte.txid)
+    if compte_rendu["nouvelle"]:
+        # UNE ligne par transaction, et non une par adresse touchee : c'est la
+        # correction de la fatigue d'alerte. Le detail des correspondances est
+        # dans le document, pas dans le journal.
+        log.warning(
+            "ALERTE [%s] | %s | %d adresse(s) touchee(s) | dossier %s%s | tx %s",
+            compte_rendu["gravite"].upper(), alerte.sens,
+            compte_rendu["correspondances"], compte_rendu["dossier"],
+            " (NOUVEAU)" if compte_rendu.get("dossier_nouveau") else "",
+            alerte.txid)
 
 
 def _rapporter_si_temps(database, compteurs: metrics.Compteurs,

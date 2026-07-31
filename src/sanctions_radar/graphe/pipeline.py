@@ -13,8 +13,9 @@ from pymongo import ASCENDING, DESCENDING
 
 from .. import config
 from . import neo4j_store
+from .cluster import etendre_semences
 from .explorateur import CacheAdresses, explorer
-from .taint import Propagation
+from .taint import Propagation, propager
 
 log = logging.getLogger(__name__)
 
@@ -50,7 +51,8 @@ def choisir_semences(database, maximum: int | None = None) -> dict[str, str]:
 
 
 def enregistrer_contaminations(database, propagation: Propagation,
-                               detenteurs: dict[str, str]) -> int:
+                               detenteurs: dict[str, str],
+                               revelees: dict[str, str] | None = None) -> int:
     """Ecrit les contaminations en base, en remplacant les precedentes.
 
     Remplacement et non fusion : une contamination est le resultat d'un calcul
@@ -63,7 +65,14 @@ def enregistrer_contaminations(database, propagation: Propagation,
     for contamination in propagation.contaminations.values():
         document = contamination.as_dict()
         document["detenteur"] = detenteurs.get(contamination.adresse)
-        document["sanctionnee"] = contamination.saut == 0
+        # Une adresse revelee par co-depense n'est pas sur la liste officielle,
+        # mais son controle par l'entite sanctionnee est etabli. On distingue
+        # les deux : un analyste ne doit pas confondre ce que l'autorite publie
+        # et ce que notre heuristique deduit.
+        revelee_par = (revelees or {}).get(contamination.adresse)
+        document["revelee_par_codepense"] = revelee_par
+        document["sanctionnee"] = contamination.saut == 0 and revelee_par is None
+        document["meme_entite_que"] = revelee_par
         document["calculee_a"] = datetime.now(timezone.utc)
         documents.append(document)
     if documents:
@@ -75,7 +84,8 @@ def construire(database, sauts: int | None = None,
                plafond_par_saut: int | None = None,
                seuil: float | None = None,
                semences_max: int | None = None,
-               charger_neo4j: bool = True) -> dict:
+               charger_neo4j: bool = True,
+               activer_codepense: bool = True) -> dict:
     """Construit le graphe de contamination de bout en bout."""
     sauts = sauts if sauts is not None else config.GRAPHE_SAUTS
     plafond_par_saut = (plafond_par_saut if plafond_par_saut is not None
@@ -100,7 +110,31 @@ def construire(database, sauts: int | None = None,
         plafond_par_saut=plafond_par_saut, seuil=seuil,
         pause_s=config.GRAPHE_PAUSE_S)
 
-    enregistrees = enregistrer_contaminations(database, propagation, detenteurs)
+    # --- Regroupement par co-depense ---------------------------------------
+    # La propagation ci-dessus ne suit que l'argent. Elle manque donc les
+    # adresses qu'une entite sanctionnee POSSEDE mais vers lesquelles elle n'a
+    # rien envoye directement. Mesure du 31/07/2026 : quatre adresses classees
+    # a 0 % de contamination avaient co-signe une transaction avec une adresse
+    # sanctionnee — des faux negatifs.
+    resume_clusters: dict = {}
+    revelees: dict[str, str] = {}
+    if activer_codepense:
+        etendues, clusters, revelees = etendre_semences(graphe, set(detenteurs))
+        resume_clusters = clusters.resume()
+        nouvelles = len(etendues) - len(detenteurs)
+        if nouvelles:
+            log.info("co-depense : %d adresse(s) revelee(s) comme appartenant "
+                     "a une entite sanctionnee (%d CoinJoin ecarte(s))",
+                     nouvelles, resume_clusters.get("coinjoins_ignores", 0))
+            # Une adresse dont l'entite sanctionnee detient la cle est de fait
+            # sous son controle : elle devient une graine a part entiere.
+            for adresse, origine in revelees.items():
+                detenteurs[adresse] = detenteurs.get(origine)
+            propagation = propager(graphe, etendues, sauts=sauts, seuil=seuil)
+            log.info("apres co-depense : %s", propagation.resume())
+
+    enregistrees = enregistrer_contaminations(
+        database, propagation, detenteurs, revelees)
     log.info("graphe : %s | propagation : %s",
              graphe.resume(), propagation.resume())
 
@@ -109,6 +143,7 @@ def construire(database, sauts: int | None = None,
         "graphe": graphe.resume(),
         "propagation": propagation.resume(),
         "exploration": rapport.as_dict(),
+        "codepense": {**resume_clusters, "adresses_revelees": len(revelees)},
         "contaminations_enregistrees": enregistrees,
         "neo4j": None,
     }
@@ -119,7 +154,7 @@ def construire(database, sauts: int | None = None,
             # pas un historique a accumuler.
             neo4j_store.vider(session)
             resultat["neo4j"] = neo4j_store.charger(
-                session, graphe, propagation, detenteurs)
+                session, graphe, propagation, detenteurs, revelees)
         log.info("Neo4j : %s", resultat["neo4j"])
 
     database[config.COLL_GRAPHE_RUNS].insert_one({

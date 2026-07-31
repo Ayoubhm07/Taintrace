@@ -28,8 +28,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from sanctions_radar import config, store          # noqa: E402
-from sanctions_radar.streaming import replay       # noqa: E402
+from sanctions_radar import config, store             # noqa: E402
+from sanctions_radar.streaming import alerts, replay  # noqa: E402
 
 SEPARATEUR = "=" * 74
 
@@ -129,8 +129,8 @@ def attendre_alertes(database, avant: int, attente_max_s: int = 90) -> None:
               "docker compose logs criblage")
 
 
-def montrer_alertes(database, limite: int = 8) -> None:
-    titre("ALERTES")
+def montrer_alertes(database, limite: int = 5) -> None:
+    titre("ALERTES — un evenement, une alerte")
     curseur = (database[config.COLL_ALERTES]
                .find({}, {"_id": 0})
                .sort("detectee_a", -1).limit(limite))
@@ -140,15 +140,47 @@ def montrer_alertes(database, limite: int = 8) -> None:
         return
 
     for n, a in enumerate(lignes, 1):
-        print(f"\n  [{n}] {a.get('sens', '?')}")
-        print(f"      adresse    : {a['adresse']}  ({a['role']})")
-        print(f"      detenteur  : {a.get('detenteur') or 'non renseigne'}")
-        print(f"      montant    : {satoshis(a.get('valeur_satoshi', 0))}")
-        print(f"      transaction: {a['txid']}")
-        print(f"      origine    : {a.get('origine')}   "
-              f"statut : {a.get('statut_confirmation')}")
-        print(f"      latence de detection : "
-              f"{a.get('latence_detection_s', 0) * 1000:.0f} ms")
+        print(f"\n  [{n}] {a.get('gravite', '?').upper()} — {a.get('sens', '?')}")
+        print(f"      transaction : {a['txid']}")
+        print(f"      dossier     : {a.get('dossier_id')}")
+        print(f"      valeur exposee : {satoshis(a.get('valeur_exposee_satoshi', 0))}")
+        print(f"      origine : {a.get('origine')}   "
+              f"statut : {a.get('statut_confirmation')}   "
+              f"latence : {a.get('latence_detection_s', 0) * 1000:.0f} ms")
+        correspondances = a.get("correspondances") or []
+        print(f"      {len(correspondances)} adresse(s) touchee(s) "
+              f"dans CETTE seule alerte :")
+        for c in correspondances[:4]:
+            marque = "LISTE OFFICIELLE" if c.get("sur_liste_officielle") else "deduite"
+            print(f"        {c['adresse']}  ({c['role']}, {marque})")
+            print(f"          {satoshis(c['valeur_satoshi'])}  "
+                  f"— {c.get('detenteur') or 'detenteur inconnu'}")
+        if len(correspondances) > 4:
+            print(f"        … et {len(correspondances) - 4} autre(s)")
+
+
+def montrer_dossiers(database, limite: int = 6) -> None:
+    """La file de travail : ce sur quoi un analyste ouvre sa journee."""
+    titre("DOSSIERS — la file de travail de l'analyste")
+    dossiers = alerts.file_de_travail(database, limite)
+    if not dossiers:
+        print("  aucun dossier ouvert")
+        return
+
+    print(f"  {'gravite':<10} {'entite':<26} {'alertes':>8}  "
+          f"{'valeur exposee':>22}  statut")
+    print("  " + "-" * 78)
+    for d in dossiers:
+        print(f"  {d.get('gravite', '?'):<10} {str(d.get('entite'))[:24]:<26} "
+              f"{d.get('nb_alertes', 0):>8}  "
+              f"{satoshis(d.get('valeur_exposee_satoshi', 0)):>22}  "
+              f"{d.get('statut')}")
+
+    total_alertes = database[config.COLL_ALERTES].count_documents({})
+    total_dossiers = database[config.COLL_DOSSIERS].count_documents({})
+    print(f"\n  {total_alertes} alerte(s) regroupee(s) en {total_dossiers} dossier(s).")
+    print("  C'est ce regroupement qui evite la fatigue d'alerte : un analyste")
+    print("  ouvre des dossiers, pas des lignes de journal.")
 
 
 def main() -> int:
@@ -167,6 +199,7 @@ def main() -> int:
         if options.etat:
             etat(database)
             montrer_alertes(database)
+            montrer_dossiers(database)
             return 0
 
         if not options.rejeu:

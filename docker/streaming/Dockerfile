@@ -24,4 +24,11 @@ WORKDIR /app
 # Utilisateur non privilegie : ces services parlent au reseau public, rien ne
 # justifie qu'ils tournent en root.
 RUN useradd --create-home --uid 1000 radar
+
+# Le repertoire de la file d'alertes doit exister AVANT le montage du volume et
+# appartenir a `radar`. Docker recopie la propriete du repertoire de l'image sur
+# le volume nomme ; sans cette ligne, le volume appartient a root et le service
+# echoue avec « Permission denied » — panne rencontree le 31/07/2026.
+RUN mkdir -p /var/alertes && chown radar:radar /var/alertes
+
 USER radar

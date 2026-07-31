@@ -86,9 +86,16 @@ def _lots(elements, taille=TAILLE_LOT):
 
 
 def charger(session, graphe: Graphe, propagation: Propagation,
-            detenteurs: dict[str, str] | None = None) -> dict:
-    """Ecrit le graphe et les resultats de contamination dans Neo4j."""
+            detenteurs: dict[str, str] | None = None,
+            revelees: dict[str, str] | None = None) -> dict:
+    """Ecrit le graphe et les resultats de contamination dans Neo4j.
+
+    `revelees` distingue les adresses ajoutees par l'heuristique de co-depense
+    de celles reellement publiees par une autorite. Confondre les deux
+    reviendrait a faire dire a l'OFAC ce qu'il n'a jamais ecrit.
+    """
     detenteurs = detenteurs or {}
+    revelees = revelees or {}
     preparer(session)
 
     # --- Transactions ------------------------------------------------------
@@ -111,9 +118,15 @@ def charger(session, graphe: Graphe, propagation: Propagation,
     adresses = []
     for adresse in graphe.adresses:
         contamination = propagation.contaminations.get(adresse)
+        revelee_par = revelees.get(adresse)
         adresses.append({
             "adresse": adresse,
-            "sanctionnee": bool(contamination and contamination.saut == 0),
+            # Sanctionnee au sens strict : publiee par une autorite. Une
+            # adresse revelee par co-depense est au meme niveau de risque, mais
+            # ce n'est pas la meme affirmation.
+            "sanctionnee": bool(contamination and contamination.saut == 0
+                                and revelee_par is None),
+            "meme_entite_que": revelee_par,
             "detenteur": detenteurs.get(adresse),
             "part": round(contamination.part, 8) if contamination else 0.0,
             "part_pourcent": contamination.part_pourcent if contamination else 0.0,
@@ -126,7 +139,12 @@ def charger(session, graphe: Graphe, propagation: Propagation,
             "UNWIND $lot AS l MERGE (a:Adresse {adresse: l.adresse}) "
             "SET a.sanctionnee = l.sanctionnee, a.detenteur = l.detenteur, "
             "    a.part = l.part, a.part_pourcent = l.part_pourcent, "
-            "    a.valeur_contaminee = l.valeur_contaminee, a.saut = l.saut",
+            "    a.valeur_contaminee = l.valeur_contaminee, a.saut = l.saut, "
+            # Ne pas oublier ce champ ici : le dictionnaire Python peut le
+            # contenir sans qu'il soit ecrit, la clause SET est la seule qui
+            # decide. Defaut rencontre le 31/07/2026 — l'etiquette MemeEntite
+            # restait a zero alors que le calcul avait bien trouve 26 adresses.
+            "    a.meme_entite_que = l.meme_entite_que",
             lot=lot)
 
     # --- Aretes ------------------------------------------------------------
@@ -181,10 +199,16 @@ def poser_etiquettes(session) -> dict:
     """
     # On efface d'abord : une adresse peut changer de categorie d'une
     # construction a l'autre, et une etiquette perimee est un contresens.
-    for etiquette in ("Sanctionnee", "FortementContaminee", "Contaminee", "Propre"):
+    for etiquette in ("Sanctionnee", "MemeEntite", "FortementContaminee",
+                      "Contaminee", "Propre"):
         session.run(f"MATCH (n:{etiquette}) REMOVE n:{etiquette}")
 
     session.run("MATCH (a:Adresse) WHERE a.sanctionnee = true SET a:Sanctionnee")
+    # Adresses dont une entite sanctionnee detient la cle privee, etabli par
+    # co-depense. Meme niveau de risque, mais ce n'est pas la meme affirmation :
+    # aucune autorite ne les a publiees.
+    session.run("MATCH (a:Adresse) WHERE a.meme_entite_que IS NOT NULL "
+                "SET a:MemeEntite")
     session.run(
         "MATCH (a:Adresse) WHERE a.sanctionnee = false AND a.part >= $s "
         "SET a:FortementContaminee", s=SEUIL_FORTE)
@@ -216,6 +240,7 @@ def poser_etiquettes(session) -> dict:
     compte = session.run("""
         MATCH (n)
         RETURN sum(CASE WHEN n:Sanctionnee THEN 1 ELSE 0 END) AS sanctionnees,
+               sum(CASE WHEN n:MemeEntite THEN 1 ELSE 0 END) AS meme_entite,
                sum(CASE WHEN n:FortementContaminee THEN 1 ELSE 0 END) AS fortes,
                sum(CASE WHEN n:Contaminee THEN 1 ELSE 0 END) AS moyennes,
                sum(CASE WHEN n:Propre THEN 1 ELSE 0 END) AS propres

@@ -94,6 +94,10 @@ CHAINE_SURVEILLEE = os.getenv("CHAINE_SURVEILLEE", "BTC")
 
 # --- Collections de la phase 2 ---------------------------------------------
 COLL_ALERTES = "alertes"
+# Dossiers d'enquete : les alertes regroupees par entite. Une transaction
+# touchant trois adresses de la meme entite produisait trois alertes ; elle
+# produit desormais une alerte, rattachee a un dossier.
+COLL_DOSSIERS = "dossiers"
 # Transactions conservees : uniquement celles qui touchent la liste surveillee.
 # Tout garder representerait environ 640 Mo par jour — le disque ne le permet pas,
 # et la phase 3 n'a besoin que des transactions rattachees au graphe de taint.

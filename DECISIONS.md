@@ -656,6 +656,302 @@ compte rendu d'exécution, pour que personne ne le prenne pour une vérité.
 
 ---
 
+## D31 — La co-dépense : corriger nos propres faux négatifs
+
+**Choix.** Deux adresses figurant en entrée de la même transaction sont
+déclarées appartenir au même propriétaire. Si l'une est sanctionnée, l'autre
+devient une graine de propagation.
+
+**Écarté.** Ne suivre que l'argent — l'approche des phases précédentes.
+
+**Pourquoi.** Pour dépenser un bitcoin il faut signer avec la clé privée qui le
+contrôle. Une transaction consommant des fonds de deux adresses prouve que
+**les deux clés étaient dans le même portefeuille**. Ce n'est pas une
+corrélation statistique, c'est une contrainte cryptographique — et c'est
+l'heuristique fondatrice de l'analyse de blockchain.
+
+**Le défaut qu'elle corrige, mesuré.** La propagation par flux d'argent manque
+les adresses qu'une entité **possède** mais vers lesquelles elle n'a rien
+envoyé. Constat du 31/07/2026 : **26 adresses** co-signaient avec une adresse
+OFAC, dont **quatre classées à 0 % de contamination**.
+
+| Adresse | Avant | Après | Verdict produit |
+|---|---|---|---|
+| `1NNX32J8prJSai3PHV3aiWs4mW9GPfNqcF` | 0,00 % | **100,00 %** | RIEN TROUVÉ → **ALERTE** |
+| `1QJpBDssSJcgyLUwbeiwidSb8wqA3Xa4cW` | 0,00 % | **100,00 %** | RIEN TROUVÉ → **ALERTE** |
+| `13rdxcGzgvBjZKTP2j1maALK6nkyK22Dk3` | 0,00 % | **100,00 %** | RIEN TROUVÉ → **ALERTE** |
+| `1EMgX4EjinCJAJvRFBSUFtixrtaCN8fZFN` | 0,00 % | **100,00 %** | RIEN TROUVÉ → **ALERTE** |
+
+Toutes appartiennent à *Xiaobing YAN*. C'étaient des **faux négatifs** — le pire
+défaut possible pour un outil de conformité.
+
+**Justification métier.** La règle dite « des 50 % » de l'OFAC considère qu'une
+entité détenue majoritairement par une personne sanctionnée est elle-même
+sanctionnée. Par analogie, une adresse dont une entité sanctionnée détient la
+clé privée est de fait sous son contrôle.
+
+**Ce qui est distingué, et pourquoi.** Ces 26 adresses portent
+`meme_entite_que` et **non** `sanctionnee: true`, plus une étiquette Neo4j
+distincte `:MemeEntite`. Le niveau de risque est le même ; l'affirmation ne
+l'est pas. Aucune autorité ne les a publiées — c'est notre heuristique qui les
+déduit, et le système ne doit pas faire dire à l'OFAC ce qu'il n'a jamais écrit.
+
+---
+
+## D32 — Exclure les CoinJoin du regroupement
+
+**Choix.** Une transaction présentant au moins 3 entrées **et** au moins
+3 sorties d'un montant exactement identique est écartée du regroupement par
+co-dépense.
+
+**Écarté.** Appliquer la co-dépense à toutes les transactions multi-entrées.
+
+**Pourquoi.** Un **CoinJoin** est une transaction où des inconnus mettent
+volontairement leurs fonds en commun pour brouiller les pistes. Chacun signe sa
+propre entrée : les clés ne sont **pas** dans le même portefeuille. Appliquer
+l'heuristique reviendrait à déclarer que des dizaines d'inconnus forment une
+seule entité — et à contaminer des innocents.
+
+C'est le seul cas où l'heuristique de co-dépense donne une réponse **fausse**,
+et il fallait le traiter avant de la mettre en service. Un outil de conformité
+qui contamine des tiers légitimes est pire qu'inutile.
+
+**Mesuré.** 8 CoinJoin écartés sur la construction du 31/07/2026.
+
+**Prudence assumée.** Le seuil est à 3 sorties égales et non 2 : un paiement et
+son rendu de monnaie peuvent tomber juste par hasard. Mieux vaut exclure à tort
+une transaction ordinaire du regroupement que fusionner à tort des inconnus.
+
+---
+
+## D33 — Une alerte par transaction, pas par adresse
+
+**Choix.** La clé unique de la collection `alertes` passe de
+`(txid, adresse, rôle)` à `txid` seul. Les adresses touchées deviennent un
+tableau `correspondances` à l'intérieur du document.
+
+**Écarté.** Une ligne par adresse — le modèle de la première version.
+
+**Pourquoi.** Mesure du 31/07/2026 : **49 alertes pour 16 transactions réelles**,
+dont une transaction en générant onze. Après recalcul avec la co-dépense, cette
+même transaction `c326d6af…` touche **57 adresses** — l'ancien modèle aurait
+produit **57 alertes pour un seul virement**.
+
+Un analyste qui ouvre l'outil et voit 57 lignes pour un événement cesse de
+regarder l'outil. Ce ne sont pas les alertes manquées qui tuent un dispositif de
+conformité, ce sont les alertes trop nombreuses.
+
+**Vérifié.** Même jeu de données rejoué : **49 → 16 alertes**, sans perdre une
+seule correspondance — elles sont toutes dans le document.
+
+---
+
+## D34 — Un dossier par entité, distinct de l'alerte
+
+**Choix.** Deux collections. `alertes` = les faits (une transaction). `dossiers`
+= le travail (une entité), avec `statut`, `assigne_a`, `commentaires`,
+`nb_alertes`, `valeur_exposee_satoshi` cumulée.
+
+**Écarté.** Ne garder que les alertes et laisser l'analyste regrouper lui-même.
+
+**Pourquoi.** Un analyste ne travaille pas sur des transactions, il travaille
+sur des **affaires**. « Xiaobing YAN » est une affaire ; ses trente adresses
+n'en sont que la manifestation. La clé de regroupement est donc le détenteur —
+ou l'adresse quand il est inconnu, faute de mieux.
+
+**Vérifié.** 16 alertes → **1 dossier** (`entite:xiaobing-yan`), gravité
+critique, 287,65 BTC exposés, statut `nouvelle`.
+
+**La gravité du dossier est celle de son alerte la plus grave, jamais une
+moyenne.** Une affaire contenant un fait critique reste critique, même noyée
+dans vingt faits mineurs.
+
+**Ce qui casse si on l'enlève.** Impossible de répondre à « qu'avez-vous fait de
+cette alerte ? » — la seule question qu'un régulateur pose vraiment.
+
+---
+
+## D35 — La gravité est pilotée par la valeur exposée
+
+**Choix.** Quatre niveaux. `CRITIQUE` dès qu'une adresse **de la liste
+officielle** est impliquée, quel que soit le montant. Sinon `HAUTE` au-delà de
+1 BTC exposé, `MOYENNE` au-delà de 0,01 BTC, `BASSE` en dessous.
+
+**Écarté.** Pas de gravité du tout — le modèle initial.
+
+**Pourquoi.** Sans hiérarchie, une transaction de 600 satoshis et une de
+913 bitcoins arrivent avec le même poids. L'analyste traite dans l'ordre
+d'arrivée et se noie.
+
+Le critère est la **valeur exposée** — la somme portée par les seules adresses
+surveillées — et non le montant total. Une transaction de 10 BTC dont 0,001
+touche une adresse gelée n'engage pas 10 BTC.
+
+**Pourquoi `CRITIQUE` ignore le montant.** Une adresse publiée par une autorité
+engage une **obligation légale**. Traiter 600 satoshis vers une adresse
+sanctionnée comme mineur serait une faute de conformité, pas une optimisation.
+C'est aussi ce qui distingue les 8 adresses officielles des 26 déduites par
+co-dépense : même risque, mais seules les premières déclenchent `CRITIQUE`.
+
+**Assumé.** Aucune autorité ne publie de seuil réglementaire. Ce sont des
+choix ; ils sont paramétrables et figurent dans chaque alerte.
+
+---
+
+## D36 — Notification : une file sur disque, un crochet HTTP optionnel
+
+**Choix.** Chaque dossier dépassant le seuil de gravité est écrit dans un
+fichier `dossiers.jsonl` (une ligne par notification) **et**, si
+`ALERTE_WEBHOOK` est défini, envoyé en HTTP POST.
+
+**Écarté.** Courriel, SMS, messagerie d'entreprise — tous exigent un service
+tiers, des identifiants dans le dépôt et une connexion Internet : les trois
+choses que le cahier des charges interdit. Écarté aussi : ne rien faire, l'état
+initial.
+
+**Pourquoi.** Le constat était sans appel : *si personne ne regarde les
+journaux, personne ne sait*. Un dispositif qui exige la consultation manuelle
+d'une base n'est pas un dispositif.
+
+Le fichier est le canal le plus robuste qui existe : il ne dépend d'aucun
+service, survit à un redémarrage, et n'importe quel outil sait suivre un
+fichier. C'est ainsi que les systèmes bancaires déversent leurs alertes depuis
+trente ans. Le crochet HTTP, désactivé par défaut, fournit le raccordement sans
+l'imposer.
+
+**Seuil de notification.** Tout est tracé en base ; seul ce qui dépasse `haute`
+réveille quelqu'un. Notifier chaque fait mineur est le plus sûr moyen de faire
+ignorer les faits graves.
+
+**Panne rencontrée et corrigée.** Le volume Docker appartenait à `root` alors
+que le service tourne en utilisateur non privilégié : `Permission denied`. Le
+répertoire est désormais créé et attribué dans l'image. **La gestion d'erreur a
+tenu** — la notification est partie dans le journal et le criblage n'a pas
+cédé, ce qui est exactement le comportement voulu.
+
+---
+
+# Phase 4 — l'interface
+
+## D37 — L'arbitrage de la RÈGLE N°1 : la règle ne change pas, la fonction change
+
+**La contradiction, nommée.** Le brief initial interdit *« un framework là où
+50 lignes de Python suffisent »*. La phase 4 demande un site riche avec de la
+3D. C'est une opposition frontale, et la contourner en silence serait
+malhonnête.
+
+**L'arbitrage.** La règle ne change pas. Ce qui change, c'est ce qu'on mesure.
+
+> Pour un consommateur Kafka, le minimum est *« il traite les messages »*.
+> Pour une interface de démonstration, le minimum est *« un jury comprend en
+> dix minutes »*. Deux fonctions différentes, donc deux minimums différents.
+
+Le **test**, lui, reste identique : *qu'est-ce qui devient impossible sans
+cette bibliothèque ?*
+
+| Candidat | Ce qui devient impossible sans | Verdict |
+|---|---|---|
+| FastAPI + uvicorn | rien — 8 routes en lecture seule tiennent dans `http.server` | ❌ rejeté |
+| React / Vue / Svelte | rien — 4 écrans, état trivial | ❌ rejeté |
+| Chart.js / D3 | rien — les courbes sont 50 lignes de SVG | ❌ rejeté |
+| Tailwind | rien — un fichier de variables CSS suffit | ❌ rejeté |
+| Polices Inter / JetBrains Mono | rien — Segoe UI et Consolas sont sur la machine, et les CDN sont interdits | ❌ rejeté |
+| **Three.js** | un graphe 3D | ✅ **retenu — voir D38** |
+
+**Le coût mesuré.**
+
+| | |
+|---|---|
+| Dépendances Python ajoutées | **0** |
+| Paquets npm | **0** |
+| Étape de build | **aucune** |
+| Image Docker supplémentaire | **0 Mo** — réutilise `sanctions-radar/streaming:1.0` |
+| Premier chargement | **49,6 Ko** (HTML + CSS + JS) |
+| Requête réseau sortante | **0** — imposé par en-tête `Content-Security-Policy` |
+
+**Ce que ça coûte :** ~250 lignes de Python et ~800 lignes de JavaScript
+écrites à la main. Ce code est le nôtre, il est lisible, et chaque ligne est
+défendable.
+
+---
+
+## D38 — Three.js, vendoré et chargé à la demande
+
+**Choix.** Three.js (675,4 Ko) est copié dans le dépôt et importé par
+`import()` dynamique, uniquement au clic sur « Volume 3D ».
+
+**Écarté.** Écrire la projection 3D à la main (~200 lignes de trigonométrie sur
+`<canvas>`), ce qui était ma recommandation initiale. Écarté aussi : charger la
+bibliothèque depuis un CDN.
+
+**Pourquoi ce choix a été retenu contre ma recommandation.** Décision du
+founder, prise en connaissance du coût. Un moteur éprouvé donne un rendu plus
+abouti immédiatement et supporte le zoom, la rotation lissée et l'atténuation
+par la profondeur sans code supplémentaire.
+
+**Les trois conditions qui rendent ce coût acceptable :**
+
+1. **Le plan radial 2D reste la vue par défaut.** La 3D n'est jamais le premier
+   écran.
+2. **Chargement à la demande.** Les 675 Ko ne sont pas dans les 49,6 Ko du
+   premier rendu : ils n'entrent donc pas dans le budget de performance.
+3. **200 nœuds au maximum**, sélectionnés par valeur contaminée décroissante.
+   Au-delà, l'occlusion — les points qui se cachent entre eux — rend la 3D
+   moins lisible que le 2D.
+
+**Vendorage obligatoire.** Le poste peut être hors ligne le jour de la
+soutenance. Le fichier est servi depuis `/vendor/`, et la politique de sécurité
+du contenu (`default-src 'self'`) interdit toute origine externe : la promesse
+« aucune requête sortante » est **vérifiable**, pas déclarative.
+
+---
+
+## D39 — Une toile neuve à chaque changement de mode
+
+**Choix.** Le passage entre plan radial et volume 3D remplace l'élément
+`<canvas>` par un neuf. Le cycle de vie est centralisé dans `app.js`.
+
+**Écarté.** Réutiliser la même toile en effaçant son contenu — ce qui semble
+naturel et ne fonctionne pas.
+
+**Pourquoi.** Une toile HTML ne peut porter qu'**un seul type de contexte
+pendant toute sa vie**. Une fois qu'on y a demandé un contexte `2d`, WebGL ne
+peut plus s'y installer. Panne rencontrée le 31/07/2026 :
+`Canvas has an existing context of a different type` — la 3D ne s'affichait
+pas, en silence, le bouton restant actif.
+
+J'avais anticipé le sens inverse (WebGL → 2D) mais pas celui-là. Centraliser le
+remplacement dans `app.js` évite que les deux modes se marchent dessus, et le
+rebranchement de l'infobulle est fait au même endroit — remplacer un élément
+emporte ses écouteurs avec lui.
+
+**Vérifié** dans un onglet neuf : WebGL 2.0 actif, programme de nuanceur lié,
+tampon 842×572, **zéro erreur en console**.
+
+---
+
+## D40 — Délais des contrôles de santé calibrés sous charge
+
+**Choix.** Délai porté à 20 s pour MongoDB et 25 s pour Kafka.
+
+**Écarté.** Les valeurs initiales — 5 s et 10 s — calibrées sur une machine à
+quatre services.
+
+**Pourquoi.** `mongosh` est un programme Node : son seul démarrage prend
+**4,4 s mesurées** au repos sur cette machine, et davantage pendant une
+construction d'image. Le contrôle Kafka démarre une machine virtuelle Java.
+
+Avec neuf services, ces délais cédaient par intermittence. Ce n'est pas
+cosmétique : `depends_on: service_healthy` **bloquait alors le démarrage** des
+services dépendants, et `docker compose up -d` échouait — une violation directe
+de la *Definition of Done*. Constaté avec 45 échecs consécutifs sur MongoDB
+alors que la base servait normalement ses connexions.
+
+**La leçon.** Un contrôle de santé qui échoue sous la charge d'un démarrage est
+pire qu'aucun contrôle : il transforme un pic passager en panne de déploiement.
+
+---
+
 ## Décisions différées
 
 | Sujet | Décision | Quand |
