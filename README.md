@@ -1,357 +1,351 @@
-# Sanctions Radar
+# Taintrace — sanctions screening over a Bitcoin contamination graph
 
-Plateforme de criblage des transactions Bitcoin contre les listes de sanctions
-internationales.
+A platform that screens Bitcoin transactions against international sanctions
+lists.
 
-> **État : phases 1 à 4 livrées.** Les listes sont ingérées et rafraîchies
-> chaque jour ; le flux Bitcoin est consommé en direct et criblé en temps réel ;
-> la contamination se propage dans le graphe sur *n* sauts ; et **une interface
-> web** rend le tout utilisable — http://localhost:8090.
-> Ce document ne décrit que ce qui fonctionne aujourd'hui.
+> **Status: phases 1 to 4 delivered.** The lists are ingested and refreshed
+> daily; the Bitcoin feed is consumed live and screened in real time; taint
+> propagates through the graph over *n* hops; and **a web interface** makes the
+> whole thing usable — http://localhost:8090.
+> This document describes only what works today.
 
 ---
 
-## 1. Le problème, sans jargon
+## 1. The problem, without jargon
 
-Quand un pays sanctionne une personne ou une entreprise, il lui interdit
-l'accès au système financier : plus de compte en banque, plus de virement. Les
-banques disposent pour cela de listes officielles de noms, qu'elles consultent
-avant chaque opération.
+When a country sanctions a person or a company, it bars them from the financial
+system: no more bank account, no more transfers. For this, banks have official
+lists of names, which they check before every operation.
 
-Les cryptomonnaies compliquent cet exercice. Un paiement en bitcoin ne va pas
-d'un nom à un autre, mais d'une **adresse** à une autre — une suite de
-caractères comme `12QtD5BFwRsdNsAZY76UVE1xyCGNTojH9h`, que personne ne signe.
-Les autorités publient donc aussi des listes d'adresses : le Trésor américain
-en recense aujourd'hui 522 pour le seul Bitcoin. Vérifier qu'un paiement ne
-part pas vers l'une d'elles est simple.
+Cryptocurrencies complicate this exercise. A bitcoin payment does not go from
+one name to another, but from one **address** to another — a string of
+characters such as `12QtD5BFwRsdNsAZY76UVE1xyCGNTojH9h` that nobody signs. So
+the authorities also publish lists of addresses: the US Treasury currently lists
+522 for Bitcoin alone. Checking that a payment is not going to one of them is
+simple.
 
-Le vrai problème est ailleurs. L'argent ne s'arrête pas à la première adresse :
-il est reversé à une deuxième, qui le reverse à une troisième. Au bout de trois
-sauts, une entreprise parfaitement honnête peut recevoir des fonds venus d'une
-adresse sanctionnée sans avoir aucun moyen de le savoir. C'est ce qu'on appelle
-la **contamination** : retrouver, de proche en proche, les bénéficiaires
-indirects. C'est le métier de sociétés comme Chainalysis — à ceci près qu'ici,
-toutes les données sont publiques et gratuites.
+The real problem lies elsewhere. The money does not stop at the first address:
+it is passed on to a second one, which passes it on to a third. After three
+hops, a perfectly honest company can receive funds that came from a sanctioned
+address without any way of knowing it. This is called **taint**: finding,
+step by step, the indirect beneficiaries. It is the business of companies such
+as Chainalysis — except that here, all the data is public and free.
 
-Ce projet construit cette chaîne, par étapes :
+This project builds that chain, in stages:
 
-| Phase | Ce qu'elle apporte | Image mentale |
+| Phase | What it brings | Mental picture |
 |---|---|---|
-| **1** | Savoir de façon fiable et à jour quelles adresses sont sanctionnées | *avoir la liste* |
-| **2** | Regarder passer les transactions et alerter sur celles qui touchent la liste | *tenir la porte* |
-| **3** | Remonter la chaîne des reversements pour trouver les bénéficiaires indirects | *suivre l'argent* |
+| **1** | Know reliably, and up to date, which addresses are sanctioned | *have the list* |
+| **2** | Watch transactions go by and alert on those that touch the list | *guard the door* |
+| **3** | Walk back up the chain of transfers to find the indirect beneficiaries | *follow the money* |
 
-Les trois sont livrées. Voici, en une image, ce que la phase 3 produit — une
-chaîne réelle, mesurée le 30/07/2026 :
+All three are delivered. Here, in one picture, is what phase 3 produces — a
+real chain, measured on 30/07/2026:
 
 ```
-1Kuf2Rd8mDyAViwBozGTNYnvWL8uYFrkVo   [Xiaobing YAN, programme SDNTK]   100,00 %
+1Kuf2Rd8mDyAViwBozGTNYnvWL8uYFrkVo   [Xiaobing YAN, SDNTK program]      100.00 %
         │  transaction 740d93d8…
         ▼
-1CHc8vfaE27QdVB57kniJh4oU4erieVrK8                                     100,00 %
+1CHc8vfaE27QdVB57kniJh4oU4erieVrK8                                     100.00 %
         │  transaction 5a78ae09…
         ▼
-1AeFq5RbXiY1vsRqZjcF7fVodCxXwmDcMX                                      11,31 %
+1AeFq5RbXiY1vsRqZjcF7fVodCxXwmDcMX                                      11.31 %
         │  transaction 6bafcb3f…
         ▼
-1M4wAEiCSDuQLAyqYSn3JwGev41gN7Q4Et            512,25 BTC reçus          11,07 %
+1M4wAEiCSDuQLAyqYSn3JwGev41gN7Q4Et            512.25 BTC received       11.07 %
 ```
 
-La dernière adresse **ne figure sur aucune liste de sanctions**. Elle a pourtant
-reçu 512 bitcoins dont 11 % remontent à une entité gelée par le Trésor
-américain, à trois transactions de distance. Sans graphe ni règle de
-propagation, elle est invisible.
+The last address **is not on any sanctions list**. Yet it received 512 bitcoins,
+11% of which trace back to an entity frozen by the US Treasury, three
+transactions away. Without a graph and a propagation rule, it is invisible.
 
 ---
 
-## 2. Démarrer
+## 2. Getting started
 
-### Ce qu'il faut
+### What you need
 
-Docker Desktop, environ 5 Go d'espace disque libre, et une connexion Internet
-(le rafraîchissement télécharge 380 Mo par jour).
+Docker Desktop, about 5 GB of free disk space, and an Internet connection (the
+refresh downloads 380 MB per day).
 
-Empreinte disque mesurée après une exécution complète :
+Disk footprint measured after a full run:
 
 | | |
 |---|---|
-| Image Airflow (l'officielle + 3 dépendances) | 2,17 Go |
-| Image MongoDB | 1,19 Go |
-| Image Kafka | 0,63 Go |
-| Image PostgreSQL | 0,42 Go |
-| Image Neo4j | 0,60 Go |
-| Image des services de flux | **0,24 Go** |
-| Données MongoDB (bronze + silver + alertes + graphe) | 318 Mo |
-| Métadonnées Airflow | 68 Mo |
-| **Total** | **≈ 5,6 Go** |
+| Airflow image (the official one + 3 dependencies) | 2.17 GB |
+| MongoDB image | 1.19 GB |
+| Kafka image | 0.63 GB |
+| PostgreSQL image | 0.42 GB |
+| Neo4j image | 0.60 GB |
+| Streaming services image | **0.24 GB** |
+| MongoDB data (bronze + silver + alerts + graph) | 318 MB |
+| Airflow metadata | 68 MB |
+| **Total** | **≈ 5.6 GB** |
 
-Mémoire réellement consommée par les six conteneurs, en régime établi :
+Memory actually used by the six containers, in steady state:
 
-| Service | Mémoire | Plafond fixé |
+| Service | Memory | Limit set |
 |---|---|---|
-| airflow-webserver | 838 Mo | 2 Go |
-| airflow-scheduler | 581 Mo | 3 Go |
-| kafka | 446 Mo | 1 Go |
-| mongo | 96 Mo | 1 Go |
-| postgres | 53 Mo | 512 Mo |
-| **criblage** | **21 Mo** | 512 Mo |
-| **producteur** | **16 Mo** | 512 Mo |
+| airflow-webserver | 838 MB | 2 GB |
+| airflow-scheduler | 581 MB | 3 GB |
+| kafka | 446 MB | 1 GB |
+| mongo | 96 MB | 1 GB |
+| postgres | 53 MB | 512 MB |
+| **criblage** (screening) | **21 MB** | 512 MB |
+| **producteur** (producer) | **16 MB** | 512 MB |
 
-### La commande
+### The command
 
 ```bash
 docker compose up -d
 ```
 
-C'est tout. Aucune configuration, aucun fichier à copier, aucune tâche à
-activer à la main.
+That is all. No configuration, no file to copy, no task to enable by hand.
 
-Durées mesurées le 30/07/2026, en repartant de zéro (`docker compose down -v`
-puis suppression de l'image) :
+Durations measured on 30/07/2026, starting from scratch (`docker compose down -v`
+then deleting the image):
 
-| Étape | Durée |
+| Step | Duration |
 |---|---|
-| `docker compose up -d` rend la main | 62 s |
-| Les 4 services passent en `healthy` | ~3 min |
-| Le DAG se déclenche **seul** et termine | ~2 min de plus |
+| `docker compose up -d` returns | 62 s |
+| The 4 services become `healthy` | ~3 min |
+| The DAG triggers **on its own** and finishes | ~2 more min |
 
-Au tout premier lancement sur une machine neuve, ajoutez le temps de
-téléchargement de l'image Airflow officielle (1,5 Go).
+On the very first launch on a new machine, add the download time of the official
+Airflow image (1.5 GB).
 
-| Service | Adresse | Identifiants |
+| Service | Address | Credentials |
 |---|---|---|
-| **L'interface** | **http://localhost:8090** | aucune |
-| Interface Airflow | http://localhost:8081 | `admin` / `admin` |
-| **Graphe Neo4j** | **http://localhost:7474** | `neo4j` / `sanctions-radar-local` |
-| MongoDB | `localhost:27018` | aucune authentification |
-| Kafka | interne au réseau Docker | non exposé |
+| **The interface** | **http://localhost:8090** | none |
+| Airflow UI | http://localhost:8081 | `admin` / `admin` |
+| **Neo4j graph** | **http://localhost:7474** | `neo4j` / `sanctions-radar-local` |
+| MongoDB | `localhost:27018` | no authentication |
+| Kafka | internal to the Docker network | not exposed |
 
-Neuf services démarrent : `mongo`, `postgres`, `kafka`, `neo4j`,
-`airflow-scheduler`, `airflow-webserver`, `producteur`, `criblage` et
-`interface`. Le producteur se connecte au flux Bitcoin dès le démarrage —
-aucune action n'est requise.
+Nine services start: `mongo`, `postgres`, `kafka`, `neo4j`,
+`airflow-scheduler`, `airflow-webserver`, `producteur`, `criblage` and
+`interface`. The producer connects to the Bitcoin feed as soon as it starts —
+no action is required.
 
-> **Ouvrez http://localhost:8090.** C'est par là qu'on montre le projet.
-> Le reste — Airflow, Neo4j — sert à l'exploitation, pas à la démonstration.
+> **Open http://localhost:8090.** That is how the project is shown.
+> The rest — Airflow, Neo4j — is for operations, not for the demo.
 
-> **Ports décalés volontairement.** 27017 et 8080 sont souvent déjà occupés
-> (MongoDB natif, Tomcat, écouteur Oracle). Pour les changer, copiez
-> `.env.example` en `.env`.
+> **Ports deliberately shifted.** 27017 and 8080 are often already taken (native
+> MongoDB, Tomcat, Oracle listener). To change them, copy `.env.example` to
+> `.env`.
 
-> **Sécurité.** Les deux services n'écoutent que sur `127.0.0.1` : rien n'est
-> joignable depuis le réseau. C'est ce qui permet de ne mettre aucun secret
-> dans le dépôt — voir [DECISIONS.md](DECISIONS.md) § D11.
+> **Security.** The two services listen only on `127.0.0.1`: nothing is
+> reachable from the network. That is what makes it possible to keep no secrets
+> in the repository — see [DECISIONS.md](DECISIONS.md) § D11.
 
-### Rejouer les démonstrations
+### Replaying the demonstrations
 
-**Phase 1 — les listes, et l'absence de doublon :**
+**Phase 1 — the lists, and the absence of duplicates:**
 
 ```bash
 docker compose exec airflow-scheduler python /opt/airflow/scripts/demo_phase1.py --idempotence
 ```
 
-Le script exécute le pipeline complet, affiche ce qui entre réellement en base,
-puis rejoue l'ingestion une seconde fois pour prouver qu'aucun doublon n'est
-créé.
+The script runs the full pipeline, shows what actually lands in the database,
+then replays the ingestion a second time to prove that no duplicate is created.
 
-**Phase 2 — voir une alerte se déclencher :**
+**Phase 2 — watch an alert fire:**
 
 ```bash
 docker compose exec producteur python /app/scripts/demo_phase2.py --reinitialiser --rejeu
 ```
 
-> **Pourquoi `--reinitialiser`.** Le rejeu republie toujours les **mêmes**
-> transactions historiques, et l'écriture des alertes est idempotente : au
-> second passage, rien n'est recréé et l'écran ne bouge pas. `--reinitialiser`
-> efface les alertes et dossiers de démonstration pour repartir de zéro. La
-> liste de criblage, le graphe et les métriques ne sont pas touchés.
-> Voir [DECISIONS.md](DECISIONS.md) § D41.
+> **Why `--reinitialiser`.** The replay always republishes the **same**
+> historical transactions, and alert writing is idempotent: on the second pass,
+> nothing is recreated and the screen does not move. `--reinitialiser` (reset)
+> clears the demo alerts and cases so you start from zero. The screening list,
+> the graph and the metrics are not touched.
+> See [DECISIONS.md](DECISIONS.md) § D41.
 
-Le script publie dans Kafka de **vraies transactions** d'adresses réellement
-sanctionnées par l'OFAC, récupérées depuis la blockchain, et montre les alertes
-que le criblage produit. Voir la section 6 pour ce que cette démonstration
-prouve, et ce qu'elle ne prouve pas.
+The script publishes to Kafka **real transactions** from addresses actually
+sanctioned by OFAC, retrieved from the blockchain, and shows the alerts that the
+screening produces. See section 6 for what this demonstration proves, and what
+it does not.
 
-Pour observer l'état sans rien injecter : ajoutez `--etat`.
+To observe the state without injecting anything: add `--etat`.
 
-**Phase 3 — suivre l'argent sur *n* sauts :**
+**Phase 3 — follow the money over *n* hops:**
 
 ```bash
 docker compose exec criblage python /app/scripts/demo_phase3.py --sauts 3
 ```
 
-Le script construit le graphe depuis les adresses sanctionnées, propage la
-contamination, et affiche les bénéficiaires indirects **avec la chaîne
-complète de transactions qui les relie à l'entité sanctionnée**. Comptez
-~135 secondes au premier passage, quelques secondes ensuite (le cache).
+The script builds the graph from the sanctioned addresses, propagates the taint,
+and shows the indirect beneficiaries **with the full chain of transactions
+linking them to the sanctioned entity**. Allow ~135 seconds on the first pass,
+a few seconds afterwards (the cache).
 
-La profondeur est libre : `--sauts 4`, `--sauts 5`. Le seuil de coupure et le
-nombre d'adresses poursuivies par saut le sont aussi (`--seuil`, `--plafond`).
+The depth is free: `--sauts 4`, `--sauts 5`. So are the cut-off threshold and
+the number of addresses followed per hop (`--seuil`, `--plafond`).
 
-### Lancer les tests
+### Running the tests
 
 ```bash
 docker compose exec airflow-scheduler python -m pytest /opt/airflow/tests -q
 ```
 
-Ou sur la machine, sans Docker : `python -m pytest tests -q`.
+Or on the host, without Docker: `python -m pytest tests -q`.
 
 ---
 
-## 3. Le flux, de bout en bout
+## 3. The flow, end to end
 
 ```
-   Trésor américain                        OpenSanctions
-   sdn.xml — 28,8 Mo                       entities.ftm.json — 350 Mo
+   US Treasury                             OpenSanctions
+   sdn.xml — 28.8 MB                       entities.ftm.json — 350 MB
           │                                        │
-          │  téléchargement avec reprise sur coupure (en-tête HTTP Range)
-          │  rien n'est écrit sur disque : on lit, on filtre, on oublie
+          │  download with resume on disconnect (HTTP Range header)
+          │  nothing is written to disk: read, filter, forget
           ▼                                        ▼
    ┌──────────────────────────────────────────────────────────┐
-   │  BRONZE — la donnée telle que la source l'a publiée       │
-   │  bronze_ofac  ·  bronze_opensanctions   (7 jours gardés)  │
+   │  BRONZE — the data as the source published it             │
+   │  bronze_ofac  ·  bronze_opensanctions   (7 days kept)     │
    └──────────────────────────────────────────────────────────┘
           │
-          │  reconnaissance du format d'adresse + somme de contrôle
-          │  déduplication sur la clé (chaîne, adresse)
+          │  address format recognition + checksum
+          │  deduplication on the key (chain, address)
           ▼
    ┌──────────────────────────────────────────────────────────┐
-   │  SILVER — la liste de criblage                            │
+   │  SILVER — the screening list                              │
    │  silver_sanctioned_wallets                                │
-   │  une ligne par adresse, quelles que soient les sources    │
+   │  one row per address, whatever the sources                │
    └──────────────────────────────────────────────────────────┘
           │
           ▼
-   ensemble Python en mémoire → test d'appartenance en temps constant
+   in-memory Python set → constant-time membership test
           │
-          │  Le tout piloté par Airflow, tous les jours à 03:00 UTC.
+          │  All driven by Airflow, every day at 03:00 UTC.
           │
 ══════════╪══════════════════ PHASE 2 ═══════════════════════════════════
           │
-   blockchain.info (WebSocket)          mempool.space (rejeu d'historique)
-   transactions non confirmées          transactions déjà confirmées
-   2 à 3,6 par seconde                  d'adresses OFAC réelles
+   blockchain.info (WebSocket)          mempool.space (history replay)
+   unconfirmed transactions             already confirmed transactions
+   2 to 3.6 per second                  from real OFAC addresses
           │                                        │
-          │  reconnexion automatique               │
-          │  (attente doublée : 2s, 4s, 8s…)       │
+          │  automatic reconnection                │
+          │  (doubling wait: 2s, 4s, 8s…)          │
           ▼                                        ▼
    ┌──────────────────────────────────────────────────────────┐
-   │  KAFKA — sujet `tx.raw`, 1 partition, 6 h de rétention    │
-   │  enveloppe : { recu_a, origine, statut_confirmation, tx } │
+   │  KAFKA — topic `tx.raw`, 1 partition, 6 h retention       │
+   │  envelope: { recu_a, origine, statut_confirmation, tx }   │
    └──────────────────────────────────────────────────────────┘
           │
-          │  le producteur écrit même si le consommateur est mort
-          │  le consommateur reprend à son offset : rien n'est perdu
+          │  the producer writes even if the consumer is dead
+          │  the consumer resumes at its offset: nothing is lost
           ▼
    ┌──────────────────────────────────────────────────────────┐
-   │  CRIBLAGE — `adresse in ensemble` en temps constant       │
-   │  liste rechargée toutes les 300 s (Airflow la met à jour) │
+   │  SCREENING — `address in set` in constant time            │
+   │  list reloaded every 300 s (Airflow updates it)           │
    └──────────────────────────────────────────────────────────┘
           │
-          ├──────────────► alertes        (une ligne par adresse touchée)
-          ├──────────────► tx_retenues    (matière première de la phase 3)
-          └──────────────► metriques_flux (débit, latences, toutes les 30 s)
+          ├──────────────► alertes        (one row per address hit)
+          ├──────────────► tx_retenues    (raw material for phase 3)
+          └──────────────► metriques_flux (throughput, latencies, every 30 s)
 
 ══════════════════════════ PHASE 3 ═══════════════════════════════════════
 
-   adresses sanctionnées (les graines)
+   sanctioned addresses (the seeds)
           │
-          │  exploration guidée par la valeur contaminée,
-          │  bornée par saut, mise en cache dans MongoDB
+          │  exploration guided by tainted value,
+          │  bounded per hop, cached in MongoDB
           ▼
    blockstream.info → btcscan.org → mempool.space → blockchain.info
-          │                          (bascule automatique)
+          │                          (automatic failover)
           ▼
    ┌──────────────────────────────────────────────────────────┐
-   │  GRAPHE BIPARTI                                          │
+   │  BIPARTITE GRAPH                                         │
    │  (:Adresse)-[:ALIMENTE]->(:Transaction)-[:CREDITE]->(:Adresse)
    └──────────────────────────────────────────────────────────┘
           │
-          │  propagation « haircut » : part = Σ(vᵢ×pᵢ) / Σvᵢ
-          │  seuil de coupure, maximum sur les chemins
+          │  "haircut" propagation: share = Σ(vᵢ×pᵢ) / Σvᵢ
+          │  cut-off threshold, maximum over paths
           ▼
    ┌──────────────────────────────────────────────────────────┐
-   │  Neo4j : chemins de preuve + visualisation :7474          │
-   │  MongoDB `contaminations` : le classement des bénéficiaires│
+   │  Neo4j: proof paths + visualisation :7474                 │
+   │  MongoDB `contaminations`: the ranking of beneficiaries   │
    └──────────────────────────────────────────────────────────┘
 
-   Piloté par Airflow, tous les lundis à 04:00 UTC.
+   Driven by Airflow, every Monday at 04:00 UTC.
 ```
 
-### Pourquoi deux couches
+### Why two layers
 
-**Bronze** conserve ce que la source a publié, daté du jour. Si l'on découvre
-demain que le parseur rate un format d'adresse, on corrige le parseur et on
-reconstruit la liste **depuis le bronze** — sans retélécharger 380 Mo, et sans
-avoir perdu ce que la source disait ce jour-là. Les listes de sanctions
-changent ; l'historique, lui, ne se rattrape pas.
+**Bronze** keeps what the source published, dated by day. If we discover
+tomorrow that the parser misses an address format, we fix the parser and rebuild
+the list **from bronze** — without re-downloading 380 MB, and without having lost
+what the source said on that day. Sanctions lists change; history cannot be
+recovered.
 
-**Silver** est la liste utilisable : une ligne par couple (chaîne, adresse),
-peu importe combien de sources la citent.
+**Silver** is the usable list: one row per (chain, address) pair, no matter how
+many sources cite it.
 
 ---
 
-## 4. Ce qui a été mesuré
+## 4. What was measured
 
-Toutes les valeurs de cette section ont été relevées le **30/07/2026** sur la
-machine cible (Windows, 23 Go de mémoire, Docker Desktop). Aucune n'est
-estimée. Pour les reproduire : `python scripts/mesure_sources.py`.
+All values in this section were recorded on **30/07/2026** on the target
+machine (Windows, 23 GB of memory, Docker Desktop). None is estimated. To
+reproduce them: `python scripts/mesure_sources.py`.
 
-### Les deux sources
+### The two sources
 
 | | OFAC SDN | OpenSanctions `sanctions` |
 |---|---|---|
-| Format | XML | JSON, une entité par ligne |
-| Volume transféré | 28,77 Mo | 350,37 Mo |
-| Durée de lecture et de traitement | 4,2 s | 58,3 s |
-| Entités parcourues | 19 175 | 291 419 |
-| Dont porteuses d'adresses | 91 | 2 706 |
-| Portefeuilles retenus | 957 | 1 577 |
-| Rejetés (somme de contrôle fausse ou format illisible) | 2 | 139 |
+| Format | XML | JSON, one entity per line |
+| Volume transferred | 28.77 MB | 350.37 MB |
+| Read and processing time | 4.2 s | 58.3 s |
+| Entities scanned | 19,175 | 291,419 |
+| Of which carry addresses | 91 | 2,706 |
+| Wallets retained | 957 | 1,577 |
+| Rejected (bad checksum or unreadable format) | 2 | 139 |
 
-### La liste de criblage constituée
+### The resulting screening list
 
 | | |
 |---|---|
-| **Portefeuilles au total** | **1 577** |
-| Dont Bitcoin | **568** |
-| Cités par les deux sources | 957 |
-| Apportés par OpenSanctions seule | 620 |
-| Apportés par OFAC seule | **0** |
-| Acceptés sans pouvoir être vérifiés | 13 |
-| Incohérences source / format signalées | 1 |
+| **Total wallets** | **1,577** |
+| Of which Bitcoin | **568** |
+| Cited by both sources | 957 |
+| Contributed by OpenSanctions only | 620 |
+| Contributed by OFAC only | **0** |
+| Accepted without being verifiable | 13 |
+| Source / format inconsistencies flagged | 1 |
 
-### « Pourquoi deux sources, alors qu'OFAC n'en apporte aucune de plus ? »
+### "Why two sources, when OFAC adds none?"
 
-La question est légitime : OpenSanctions contient **100 %** des adresses
-publiées par le Trésor américain. Les 620 adresses supplémentaires viennent
-d'ailleurs — 614 du ministère de la Défense israélien (`il_mod_crypto`), 6 du
-Trésor français (`fr_tresor_gels_avoir`).
+The question is fair: OpenSanctions contains **100%** of the addresses published
+by the US Treasury. The 620 additional addresses come from elsewhere — 614 from
+the Israeli Ministry of Defense (`il_mod_crypto`), 6 from the French Treasury
+(`fr_tresor_gels_avoir`).
 
-On garde quand même la lecture directe d'OFAC, pour deux raisons.
-**La fraîcheur** : OpenSanctions moissonne les sources périodiquement, le Trésor
-publie en direct. **La détection de panne** : si le moissonneur d'OpenSanctions
-casse, on perdrait 957 adresses sans le savoir. Lire OFAC séparément donne un
-nombre à comparer — et un système de criblage de sanctions ne devrait pas
-dépendre d'un agrégateur unique pour la chose même qui justifie son existence.
+We still keep reading OFAC directly, for two reasons. **Freshness**:
+OpenSanctions harvests its sources periodically, the Treasury publishes live.
+**Outage detection**: if the OpenSanctions harvester breaks, we would lose 957
+addresses without knowing it. Reading OFAC separately gives a number to compare
+against — and a sanctions screening system should not depend on a single
+aggregator for the very thing that justifies its existence.
 
-### Le réseau n'est pas fiable, et c'est mesuré
+### The network is not reliable, and that is measured
 
-| Observation | Valeur |
+| Observation | Value |
 |---|---|
-| Débit constaté vers OpenSanctions | 5 à 11 Mo/s |
-| Coupure sur un téléchargement de 350 Mo | 1 fois sur 4 essais |
-| Position de la coupure | 252,7 Mo |
-| Reprise par en-tête `Range` acceptée par le serveur | oui (`206 Partial Content`) |
-| Durée avec reprise | 752 s au lieu d'un échec |
+| Observed throughput to OpenSanctions | 5 to 11 MB/s |
+| Disconnection on a 350 MB download | 1 time out of 4 attempts |
+| Position of the disconnection | 252.7 MB |
+| Resume via `Range` header accepted by the server | yes (`206 Partial Content`) |
+| Duration with resume | 752 s instead of a failure |
 
-C'est cette mesure, et non une précaution de principe, qui justifie le
-mécanisme de reprise décrit en [DECISIONS.md](DECISIONS.md) § D5.
+It is this measurement, and not a precaution on principle, that justifies the
+resume mechanism described in [DECISIONS.md](DECISIONS.md) § D5.
 
-### Absence de doublon, vérifiée
+### No duplicates, verified
 
-Seconde exécution du pipeline sur la même journée, immédiatement après la
-première :
+Second run of the pipeline on the same day, immediately after the first:
 
 ```
 OFAC          957 portefeuilles -> {'matched': 957, 'upserted': 0, 'modified': 957}
@@ -362,29 +356,28 @@ apres : 1577 portefeuilles
 -> AUCUN DOUBLON
 ```
 
-`upserted: 0` sur la seconde passe : aucune ligne n'a été créée en double.
-Reproduisez-le avec l'option `--idempotence` du script de démonstration.
+`upserted: 0` on the second pass: no row was created twice. Reproduce it with
+the `--idempotence` option of the demo script.
 
-### Le criblage lui-même
+### The screening itself
 
-Les 568 adresses Bitcoin tiennent dans un ensemble Python de quelques dizaines
-de kilo-octets. Mesuré : **1 000 000 de tests d'appartenance en 0,056 s**, soit
-17,9 millions par seconde. Aucune base de données n'est interrogée par
-transaction — c'est ce qui rendra le criblage du flux temps réel possible sans
-infrastructure lourde.
+The 568 Bitcoin addresses fit in a Python set of a few tens of kilobytes.
+Measured: **1,000,000 membership tests in 0.056 s**, i.e. 17.9 million per
+second. No database is queried per transaction — this is what will make
+screening the real-time feed possible without heavy infrastructure.
 
-### Durée d'une exécution complète
+### Duration of a full run
 
-| Étape | Durée |
+| Step | Duration |
 |---|---|
-| Ingestion OFAC | 4,2 s |
-| Ingestion OpenSanctions | 58,3 s |
-| Pipeline complet, deux passes (démonstration `--idempotence`) | 316,7 s |
+| OFAC ingestion | 4.2 s |
+| OpenSanctions ingestion | 58.3 s |
+| Full pipeline, two passes (`--idempotence` demo) | 316.7 s |
 
-### Le DAG, réellement exécuté
+### The DAG, actually executed
 
-Ces cinq tâches ne sont pas une capture d'écran d'intention : c'est l'état d'une
-exécution du 30/07/2026, déclenchée par l'ordonnanceur.
+These five tasks are not a screenshot of intent: this is the state of a run on
+30/07/2026, triggered by the scheduler.
 
 ```
 task_id                state    start_date                  end_date
@@ -395,7 +388,7 @@ purger_bronze          success  2026-07-30T09:52:51+00:00   2026-07-30T09:52:53+
 consigner              success  2026-07-30T09:52:55+00:00   2026-07-30T09:52:57+00:00
 ```
 
-Et le compte rendu que la tâche `consigner` a laissé dans MongoDB :
+And the report that the `consigner` task left in MongoDB:
 
 ```json
 { "total_wallets": 1577,
@@ -404,57 +397,57 @@ Et le compte rendu que la tâche `consigner` a laissé dans MongoDB :
   "multi_source": 957, "with_disagreement": 1, "unvalidated": 13 }
 ```
 
-C'est ce document qu'on consulte quand on se demande pourquoi la liste n'a pas
-bougé : il contient, pour chaque source, les octets lus, les rejets, les
-coupures réseau et la durée.
+This is the document to consult when wondering why the list has not changed: it
+contains, for each source, the bytes read, the rejects, the network
+disconnections and the duration.
 
 ---
 
-## 5. Le temps réel, mesuré
+## 5. Real time, measured
 
-### Ce que donne réellement le flux Bitcoin
+### What the Bitcoin feed actually delivers
 
-Relevé sur 838 transactions du flux `blockchain.info`, le 30/07/2026.
+Recorded over 838 transactions from the `blockchain.info` feed, on 30/07/2026.
 
-| Mesure | Valeur |
+| Measure | Value |
 |---|---|
-| Débit | **2,0 à 3,6 transactions/s** |
-| Taille moyenne d'un message | 1 654 octets |
-| Taille maximale observée | **169 804 octets** |
-| Écart médian entre deux transactions | 511 ms |
-| Écart au 95ᵉ centile | 1 029 ms |
-| Adresses d'**entrée** décodées | **371 / 371 — 100 %** |
-| Adresses de **sortie** décodées | 374 / 729 — 51,3 % |
+| Throughput | **2.0 to 3.6 transactions/s** |
+| Average message size | 1,654 bytes |
+| Largest size observed | **169,804 bytes** |
+| Median gap between two transactions | 511 ms |
+| 95th percentile gap | 1,029 ms |
+| **Input** addresses decoded | **371 / 371 — 100%** |
+| **Output** addresses decoded | 374 / 729 — 51.3% |
 
-**Les 48,7 % de sorties sans adresse ne sont pas un défaut.** Vérifié sur 256
-cas : ce sont **toutes** des sorties `OP_RETURN`, portant **zéro satoshi**.
-Ce sont des porteuses de données, qui ne peuvent recevoir aucun fonds par
-construction. La couverture des sorties qui transportent de la valeur est donc
-complète.
+**The 48.7% of outputs without an address are not a defect.** Checked on 256
+cases: they are **all** `OP_RETURN` outputs, carrying **zero satoshi**. They
+carry data and cannot receive any funds by construction. Coverage of the outputs
+that carry value is therefore complete.
 
-### Performance de la chaîne complète
+### Performance of the full chain
 
-Latence mesurée entre l'instant où le producteur reçoit le message et l'instant
-où le criblage rend son verdict — deux horodatages pris sur la même machine.
+Latency measured between the moment the producer receives the message and the
+moment the screening returns its verdict — two timestamps taken on the same
+machine.
 
-| Mesure | Valeur |
+| Measure | Value |
 |---|---|
-| Débit soutenu en régime établi | 3,4 à 4,6 tx/s |
-| Débit en rattrapage de retard | **19 à 54 tx/s** |
-| Latence médiane | **57 ms** |
-| Latence p95 (60 dernières secondes) | **73 à 75 ms** |
-| Messages illisibles | **0** |
+| Sustained throughput in steady state | 3.4 to 4.6 tx/s |
+| Throughput while catching up | **19 to 54 tx/s** |
+| Median latency | **57 ms** |
+| p95 latency (last 60 seconds) | **73 to 75 ms** |
+| Unreadable messages | **0** |
 
-> **Deux p95 sont publiés, et ce n'est pas une coquetterie.** Après un incident,
-> les messages rattrapés affichent une latence de 80 à 120 s — c'est exact, ils
-> ont réellement attendu. Mais ces valeurs restent dans la fenêtre de 5 000
-> échantillons pendant seize minutes. `latence_p95_ms` montre qu'un incident a
-> eu lieu ; `latence_p95_recente_ms` montre l'état courant. Les confondre ferait
-> croire que le système est lent alors qu'il traite en 57 ms.
+> **Two p95 values are published, and it is not an affectation.** After an
+> incident, the messages caught up show a latency of 80 to 120 s — that is
+> accurate, they really did wait. But those values stay in the 5,000-sample
+> window for sixteen minutes. `latence_p95_ms` shows that an incident happened;
+> `latence_p95_recente_ms` shows the current state. Confusing the two would make
+> the system look slow when it processes in 57 ms.
 
-### Épreuve n°1 — coupure réseau complète du producteur
+### Test no. 1 — complete network cut on the producer
 
-Le conteneur est débranché du réseau Docker pendant 75 secondes.
+The container is disconnected from the Docker network for 75 seconds.
 
 ```
 13:22:05  flux interrompu (Connection to remote host was lost) — reconnexion dans 2 s  [n°1]
@@ -467,42 +460,40 @@ Le conteneur est débranché du réseau Docker pendant 75 secondes.
 13:23:43  967 transactions publiees | 2.84 tx/s | 4 reconnexion(s)
 ```
 
-**Reconnexion 13 secondes après le rétablissement.** Le processus n'est jamais
-mort : `restart: unless-stopped` n'a pas eu à intervenir, c'est le code qui a
-tenu.
+**Reconnected 13 seconds after the network came back.** The process never died:
+`restart: unless-stopped` did not have to step in; the code held.
 
-### Épreuve n°2 — panne du consommateur, producteur maintenu
+### Test no. 2 — consumer outage, producer kept running
 
-Le service `criblage` est arrêté 90 secondes pendant que le producteur continue
-d'écrire dans Kafka.
+The `criblage` service is stopped for 90 seconds while the producer keeps writing
+to Kafka.
 
 ```
 GROUP     TOPIC    PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG
 criblage  tx.raw   0          7407            7407            0
 ```
 
-Au redémarrage, le consommateur traite **574 transactions à 19 tx/s** — six fois
-le débit du flux — puis retombe à 3,3 tx/s une fois à jour. `LAG 0` : **aucune
-transaction perdue.**
+On restart, the consumer processes **574 transactions at 19 tx/s** — six times
+the feed's throughput — then falls back to 3.3 tx/s once caught up. `LAG 0`:
+**no transaction lost.**
 
-C'est cette épreuve, et rien d'autre, qui justifie Kafka dans ce projet. Avec
-une file en mémoire, ces 90 secondes de transactions auraient disparu.
+It is this test, and nothing else, that justifies Kafka in this project. With an
+in-memory queue, those 90 seconds of transactions would have vanished.
 
-### Les alertes : des faits, et des dossiers
+### Alerts: facts, and cases
 
-**Le défaut corrigé.** Première version : une ligne d'alerte par **adresse**
-touchée. Mesure : **49 alertes pour 16 transactions**, dont une transaction en
-générant 57 à elle seule. Un analyste qui voit 57 lignes pour un seul virement
-cesse de regarder l'outil.
+**The defect that was fixed.** First version: one alert row per **address** hit.
+Measurement: **49 alerts for 16 transactions**, one transaction alone generating
+57. An analyst who sees 57 rows for a single transfer stops looking at the tool.
 
-**Le modèle à deux niveaux :**
+**The two-level model:**
 
-| | Unité | Clé | Répond à |
+| | Unit | Key | Answers |
 |---|---|---|---|
-| **Alerte** | une transaction | `txid` | *que s'est-il passé ?* |
-| **Dossier** | une entité | nom du détenteur | *sur quoi dois-je travailler ?* |
+| **Alert** | a transaction | `txid` | *what happened?* |
+| **Case** | an entity | holder's name | *what should I work on?* |
 
-Vérifié sur le même jeu de données : **49 → 16 alertes → 1 dossier.**
+Verified on the same dataset: **49 → 16 alerts → 1 case.**
 
 ```
 gravite    entite            alertes   valeur exposee              statut
@@ -510,23 +501,22 @@ gravite    entite            alertes   valeur exposee              statut
 critique   Xiaobing YAN           16   287.64968477 BTC            nouvelle
 ```
 
-**Les quatre niveaux de gravité :**
+**The four severity levels:**
 
-| Niveau | Condition | Réaction attendue |
+| Level | Condition | Expected response |
 |---|---|---|
-| `CRITIQUE` | une adresse **de la liste officielle** est impliquée | blocage immédiat, obligation légale |
-| `HAUTE` | valeur exposée ≥ 1 BTC | traitement dans la journée |
-| `MOYENNE` | valeur exposée ≥ 0,01 BTC | traitement dans la semaine |
-| `BASSE` | en dessous | revue par lots |
+| `CRITIQUE` | an address **from the official list** is involved | immediate block, legal obligation |
+| `HAUTE` | exposed value ≥ 1 BTC | handled within the day |
+| `MOYENNE` | exposed value ≥ 0.01 BTC | handled within the week |
+| `BASSE` | below that | batch review |
 
-`CRITIQUE` ignore volontairement le montant : 600 satoshis vers une adresse
-publiée par une autorité engagent une obligation légale. C'est aussi ce qui
-distingue les **8 adresses officielles** des **26 déduites** par co-dépense —
-même risque, mais seules les premières déclenchent `CRITIQUE`.
+`CRITIQUE` (critical) deliberately ignores the amount: 600 satoshis to an address
+published by an authority trigger a legal obligation. It is also what separates
+the **8 official addresses** from the **26 inferred** through co-spending — same
+risk, but only the former trigger `CRITIQUE`.
 
-**La notification.** Avant, une alerte était une ligne de journal : *si personne
-ne regarde, personne ne sait*. Désormais chaque dossier dépassant le seuil part
-sur deux canaux :
+**Notification.** Before, an alert was a log line: *if nobody looks, nobody
+knows*. Now every case above the threshold goes out on two channels:
 
 ```json
 {"horodatage": "2026-07-31T01:48:41Z", "dossier": "entite:xiaobing-yan",
@@ -534,20 +524,20 @@ sur deux canaux :
  "valeur_exposee_btc": 287.64968477, "statut": "nouvelle", "adresses": [...]}
 ```
 
-| Canal | État | Pourquoi |
+| Channel | State | Why |
 |---|---|---|
-| Fichier `dossiers.jsonl` | **actif** | ne dépend d'aucun service, survit au redémarrage, n'importe quel outil sait suivre un fichier |
-| Crochet HTTP | désactivé par défaut | fourni sans être imposé — aucun service externe n'est requis |
+| `dossiers.jsonl` file | **active** | depends on no service, survives restarts, any tool can follow a file |
+| HTTP hook | disabled by default | provided without being imposed — no external service is required |
 
-Pour le consulter :
+To view it:
 
 ```bash
 docker compose exec criblage tail -5 /var/alertes/dossiers.jsonl
 ```
 
-### Une alerte, réellement déclenchée
+### An alert, actually fired
 
-24 transactions rejouées → **49 alertes en 3,0 secondes**. Extrait :
+24 transactions replayed → **49 alerts in 3.0 seconds**. Excerpt:
 
 ```
 [6] sortie de fonds sanctionnes
@@ -559,372 +549,369 @@ docker compose exec criblage tail -5 /var/alertes/dossiers.jsonl
     latence de detection : 107 ms
 ```
 
-Cette transaction `c326d6af…` touche **trois** adresses sanctionnées à la fois —
-1,28 + 0,83 + 0,45 BTC. C'est une opération de regroupement où l'entité a balayé
-plusieurs de ses portefeuilles. Elle n'a pas été fabriquée : elle est dans la
-blockchain, et le criblage l'a trouvée seul.
+This transaction `c326d6af…` touches **three** sanctioned addresses at once —
+1.28 + 0.83 + 0.45 BTC. It is a consolidation in which the entity swept several
+of its wallets. It was not fabricated: it is in the blockchain, and the
+screening found it on its own.
 
-### Épreuve n°3 — la source d'historique tombe, non simulée
+### Test no. 3 — the history source goes down, not simulated
 
-Survenue **pendant la vérification finale**, ce qui en fait la meilleure preuve
-possible. `mempool.space` a cessé de répondre — délai dépassé à 30 s — alors que
-le flux Bitcoin tournait normalement (5,33 tx/s, aucune reconnexion) et que
-`blockchain.info` répondait en 1 s.
+It happened **during the final verification**, which makes it the best possible
+proof. `mempool.space` stopped responding — timeout at 30 s — while the Bitcoin
+feed was running normally (5.33 tx/s, no reconnection) and `blockchain.info` was
+answering in 1 s.
 
 ```
 historique indisponible via mempool.space pour 12QtD5BF… (handshake operation timed out)
 rejeu de 12QtD5BF… (Xiaobing YAN) : 47 transactions disponibles via blockchain.info
 ```
 
-**49 alertes — exactement le même résultat** qu'avec la source primaire. Le
-rejeu essaie deux sources et abandonne après trois échecs consécutifs avec un
-message nommant la cause, au lieu de parcourir 72 adresses à 45 s de délai
-chacune (54 minutes de blocage muet dans la première version).
+**49 alerts — exactly the same result** as with the primary source. The replay
+tries two sources and gives up after three consecutive failures with a message
+naming the cause, instead of going through 72 addresses at a 45 s timeout each
+(54 minutes of silent blocking in the first version).
 
-### Ce que la démonstration prouve, et ce qu'elle ne prouve pas
+### What the demonstration proves, and what it does not
 
-Elle prouve que la chaîne fonctionne de bout en bout. Elle **ne prétend pas**
-que ces transactions viennent de se produire.
+It proves that the chain works end to end. It **does not claim** that these
+transactions just happened.
 
-Les adresses sanctionnées sont gelées, saisies ou abandonnées — c'est
-exactement l'effet recherché par une sanction. Sur les ~400 000 transactions
-Bitcoin quotidiennes, la probabilité qu'une des 568 adresses surveillées
-apparaisse pendant une soutenance de trente minutes est proche de zéro. Une
-plateforme qu'on ne peut pas voir alerter ne démontre rien.
+Sanctioned addresses are frozen, seized or abandoned — which is exactly the
+effect a sanction seeks. Out of the ~400,000 daily Bitcoin transactions, the
+probability that one of the 568 monitored addresses appears during a
+thirty-minute defense is close to zero. A platform you cannot see alert proves
+nothing.
 
-On rejoue donc de vraies transactions confirmées, récupérées via mempool.space.
-Chaque alerte issue du rejeu porte `origine: "rejeu"` en base : **elle ne peut
-pas être confondue** avec une détection en direct. Le compteur du script
-distingue explicitement les deux.
+So we replay real confirmed transactions, retrieved via mempool.space. Every
+alert coming from the replay carries `origine: "rejeu"` in the database: **it
+cannot be confused** with a live detection. The script's counter explicitly
+distinguishes the two.
 
 ---
 
-## 6. La contamination — comment on suit l'argent
+## 6. Taint — how the money is followed
 
-### Le problème en une image
+### The problem in one picture
 
-Une adresse sanctionnée envoie 1 bitcoin. Le bénéficiaire le mélange avec
-9 bitcoins parfaitement propres, puis reverse le tout. Le troisième acteur
-a-t-il reçu de l'argent sanctionné ? **Oui — mais un dixième.**
+A sanctioned address sends 1 bitcoin. The beneficiary mixes it with 9 perfectly
+clean bitcoins, then passes the whole lot on. Did the third party receive
+sanctioned money? **Yes — but one tenth.**
 
-Toute la difficulté tient dans ce chiffre. Trois doctrines s'opposent :
+The whole difficulty lies in that number. Three doctrines compete:
 
-| Règle | Principe | Résultat ici | Verdict |
+| Rule | Principle | Result here | Verdict |
 |---|---|---|---|
-| **Poison** | une entrée sale ⇒ toutes les sorties sales | 100 % | fabrique de la valeur sale |
-| **Haircut** | chaque sortie hérite de la **proportion** sale | **10 %** | **retenue** |
-| **FIFO** | premier entré, premier sorti (*Clayton's case*) | 0 % ou 100 % | exige un ordre que la blockchain ne donne pas |
+| **Poison** | one dirty input ⇒ all outputs dirty | 100% | manufactures dirty value |
+| **Haircut** | each output inherits the dirty **proportion** | **10%** | **chosen** |
+| **FIFO** | first in, first out (*Clayton's case*) | 0% or 100% | requires an ordering the blockchain does not provide |
 
-Le haircut est retenu pour une raison **vérifiable, et testée** : c'est la seule
-règle qui **conserve la valeur sale**. Un bitcoin sale entre, un bitcoin sale
-sort. Le poison en fabriquerait dix.
+Haircut is chosen for a **verifiable, tested** reason: it is the only rule that
+**conserves dirty value**. One dirty bitcoin goes in, one dirty bitcoin comes
+out. Poison would manufacture ten.
 
 ```
 part_sortante  =  ( Σ valeur_entrée × part_entrée )  /  ( Σ valeur_entrée )
 ```
 
-Toutes les sorties héritent de la **même** part, quelle que soit leur taille :
-c'est la conséquence directe du modèle biparti — le pot est commun, personne ne
-peut dire quelle entrée a financé quelle sortie.
+(outgoing share = Σ(input value × input share) / Σ(input value))
 
-### Pourquoi un graphe biparti
+All outputs inherit the **same** share, whatever their size: this is the direct
+consequence of the bipartite model — the pot is shared, nobody can say which
+input funded which output.
 
-La tentation est de relier l'expéditeur au bénéficiaire : `(Alice) --2 BTC--> (Bob)`.
-**C'est faux.** Une transaction Bitcoin prend *n* entrées et produit *m*
-sorties, et rien dans le protocole ne dit laquelle a financé laquelle.
+### Why a bipartite graph
+
+The temptation is to link sender to beneficiary: `(Alice) --2 BTC--> (Bob)`.
+**That is wrong.** A Bitcoin transaction takes *n* inputs and produces *m*
+outputs, and nothing in the protocol says which funded which.
 
 ```
-Alice   1,0 BTC ─┐                 ┌─> Bob     1,4 BTC
+Alice   1.0 BTC ─┐                 ┌─> Bob     1.4 BTC
                  ├─> [ tx abc ] ───┤
-Carole  1,0 BTC ─┘                 └─> Diane   0,6 BTC
+Carol   1.0 BTC ─┘                 └─> Diane   0.6 BTC
 ```
 
-On garde donc la transaction comme nœud à part entière :
+So the transaction is kept as a node in its own right:
 `(:Adresse)-[:ALIMENTE]->(:Transaction)-[:CREDITE]->(:Adresse)`.
 
-### Deux choix qu'il faut assumer
+### Two choices to own
 
-**Le maximum sur les chemins, pas la moyenne.** Une adresse atteinte par deux
-chemins, l'un à 40 % et l'autre à 3 %, est retenue à 40 %. Un analyste veut le
-**lien le plus fort**, pas une moyenne qui le diluerait.
+**The maximum over paths, not the average.** An address reached by two paths,
+one at 40% and the other at 3%, is retained at 40%. An analyst wants the
+**strongest link**, not an average that would dilute it.
 
-**Un seuil de coupure**, 0,1 % par défaut. Sans lui, la contamination se
-propage à la blockchain entière avec des parts infinitésimales. Une adresse à
-0,0001 % n'est pas une piste, c'est du bruit — et la poursuivre coûte des
-heures d'appels réseau.
+**A cut-off threshold**, 0.1% by default. Without it, taint spreads to the entire
+blockchain with infinitesimal shares. An address at 0.0001% is not a lead, it is
+noise — and following it costs hours of network calls.
 
-### Le coût, mesuré — et la parade
+### The cost, measured — and the workaround
 
-| Mesure du 30/07/2026 | Valeur |
+| Measurement of 30/07/2026 | Value |
 |---|---|
-| Facteur de branchement (bénéficiaires par adresse) | **9,5** |
-| Débit soutenable de l'API (latence, pas quota) | 0,26 appel/s |
-| Exploration **aveugle** à 3 sauts | ~2 888 adresses — **3,1 heures** |
+| Branching factor (beneficiaries per address) | **9.5** |
+| Sustainable API throughput (latency, not quota) | 0.26 call/s |
+| **Blind** exploration at 3 hops | ~2,888 addresses — **3.1 hours** |
 
-Une exploration en largeur est donc hors de portée d'une démonstration. Et
-inutile : la plupart de ces 2 888 adresses ne reçoivent que quelques milliers
-de satoshis contaminés.
+A breadth-first exploration is therefore out of reach for a demonstration. And
+pointless: most of those 2,888 addresses receive only a few thousand tainted
+satoshis.
 
-**La parade : explorer dans l'ordre où un enquêteur travaille.** À chaque saut,
-on propage la contamination sur ce qu'on connaît déjà, puis on ne poursuit que
-les adresses portant le plus de **valeur contaminée**. Ce n'est pas une
-optimisation greffée après coup, c'est la question métier elle-même. Et ce
-qu'on abandonne au plafond est toujours ce qui porte le moins d'argent sale.
+**The workaround: explore in the order an investigator works.** At each hop, the
+taint is propagated over what is already known, then only the addresses carrying
+the most **tainted value** are followed. This is not an optimisation bolted on
+afterwards; it is the business question itself. And what is dropped at the cap
+is always what carries the least dirty money.
 
-### Résultat mesuré
+### Measured result
 
-Construction du **30/07/2026 à 22:10 UTC, déclenchée par Airflow seul** — sans
-intervention. Paramètres de production : 8 adresses de départ, 3 sauts, plafond
-de 60 adresses poursuivies par saut, seuil 0,1 %.
+Build of **30/07/2026 at 22:10 UTC, triggered by Airflow alone** — with no
+intervention. Production parameters: 8 starting addresses, 3 hops, a cap of 60
+addresses followed per hop, threshold 0.1%.
 
 | | |
 |---|---|
-| Durée totale | **115 s** |
-| Appels réseau | **9** |
-| Lectures du cache | 107 |
-| Transactions collectées | 861 |
-| Adresses dans le graphe | 14 100 |
-| Arêtes | 21 634 |
-| **Adresses contaminées** | **1 391** |
+| Total duration | **115 s** |
+| Network calls | **9** |
+| Cache reads | 107 |
+| Transactions collected | 861 |
+| Addresses in the graph | 14,100 |
+| Edges | 21,634 |
+| **Tainted addresses** | **1,391** |
 
-> Neuf appels réseau pour 861 transactions : c'est le cache qui travaille. Sans
-> lui, la même construction coûterait ~6 minutes de réseau à chaque exécution.
+> Nine network calls for 861 transactions: that is the cache at work. Without
+> it, the same build would cost ~6 minutes of network time on every run.
 
-Répartition par distance à une adresse sanctionnée :
+Distribution by distance from a sanctioned address:
 
-| Distance | Adresses |
+| Distance | Addresses |
 |---|---|
-| 0 saut — sanctionnées (départ) | 8 |
-| 1 saut | 50 |
-| 2 sauts | 289 |
-| 3 sauts | **1 044** |
+| 0 hops — sanctioned (start) | 8 |
+| 1 hop | 50 |
+| 2 hops | 289 |
+| 3 hops | **1,044** |
 
-Les cinq premiers bénéficiaires indirects, par valeur contaminée reçue :
+The top five indirect beneficiaries, by tainted value received:
 
-| # | Adresse | Part | Valeur contaminée | Saut |
+| # | Address | Share | Tainted value | Hop |
 |---|---|---|---|---|
-| 1 | `1KGf2X44fTz3oXhEn3C9e8YYNsPQQoMsfW` | **100,00 %** | **913,43 BTC** | 3 |
-| 2 | `1M4wAEiCSDuQLAyqYSn3JwGev41gN7Q4Et` | 11,07 % | 512,25 BTC | 3 |
-| 3 | `1La5BmmoKNntspBodPf6SP8Hjam4vdWaTD` | 35,13 % | 361,17 BTC | 1 |
-| 4 | `16P21ZWgj6ijqviPeHHnLW5vhe8q77yfwG` | 100,00 % | 300,00 BTC | 1 |
-| 5 | `1MJuULqkfMotsyB3xhgHJGUe6NYcAXmMKQ` | 35,13 % | 277,53 BTC | 2 |
+| 1 | `1KGf2X44fTz3oXhEn3C9e8YYNsPQQoMsfW` | **100.00%** | **913.43 BTC** | 3 |
+| 2 | `1M4wAEiCSDuQLAyqYSn3JwGev41gN7Q4Et` | 11.07% | 512.25 BTC | 3 |
+| 3 | `1La5BmmoKNntspBodPf6SP8Hjam4vdWaTD` | 35.13% | 361.17 BTC | 1 |
+| 4 | `16P21ZWgj6ijqviPeHHnLW5vhe8q77yfwG` | 100.00% | 300.00 BTC | 1 |
+| 5 | `1MJuULqkfMotsyB3xhgHJGUe6NYcAXmMKQ` | 35.13% | 277.53 BTC | 2 |
 
-La première ligne mérite un arrêt : **100 % de contamination à trois sauts**.
-Cela signifie que ces 913 bitcoins ont traversé trois transactions **sans jamais
-être mélangés à des fonds propres**. Ce n'est pas une dilution progressive, c'est
-une chaîne de transfert directe — exactement le motif qu'un analyste cherche.
+The first row deserves a pause: **100% taint at three hops**. It means those 913
+bitcoins went through three transactions **without ever being mixed with clean
+funds**. This is not progressive dilution, it is a direct transfer chain —
+exactly the pattern an analyst is looking for.
 
-> **Le parcours est borné, pas exhaustif**, et le programme le dit : 1 056
-> adresses restent dans la frontière non explorée. Prétendre à l'exhaustivité
-> serait faux — un saut de plus en révélerait davantage.
+> **The traversal is bounded, not exhaustive**, and the program says so: 1,056
+> addresses remain in the unexplored frontier. Claiming exhaustiveness would be
+> false — one more hop would reveal more.
 
-### Suivre l'argent ne suffit pas — la co-dépense
+### Following the money is not enough — co-spending
 
-La propagation décrite plus haut suit **l'argent**. Elle manque donc les
-adresses qu'une entité sanctionnée **possède** mais vers lesquelles elle n'a
-jamais rien envoyé directement.
+The propagation described above follows **the money**. It therefore misses the
+addresses that a sanctioned entity **owns** but to which it never sent anything
+directly.
 
-**Le principe.** Pour dépenser un bitcoin, il faut signer avec la clé privée
-qui le contrôle. Si une transaction consomme des fonds venant de deux adresses,
-c'est que **les deux clés étaient dans le même portefeuille**. Ce n'est pas une
-corrélation statistique, c'est une contrainte cryptographique.
+**The principle.** To spend a bitcoin, you must sign with the private key that
+controls it. If a transaction consumes funds from two addresses, **both keys
+were in the same wallet**. This is not a statistical correlation, it is a
+cryptographic constraint.
 
-**Ce que ça a corrigé.** Mesure du 31/07/2026 : **26 adresses** co-signaient
-avec une adresse OFAC, dont **quatre que le système classait à 0 % de
-contamination**.
+**What it corrected.** Measurement of 31/07/2026: **26 addresses** co-signed with
+an OFAC address, including **four that the system classified at 0% taint**.
 
-| Adresse | Avant | Après | Verdict du produit |
+| Address | Before | After | Product verdict |
 |---|---|---|---|
-| `1NNX32J8prJSai3PHV3aiWs4mW9GPfNqcF` | 0,00 % | **100 %** | RIEN TROUVÉ → **ALERTE** |
-| `1QJpBDssSJcgyLUwbeiwidSb8wqA3Xa4cW` | 0,00 % | **100 %** | RIEN TROUVÉ → **ALERTE** |
-| `13rdxcGzgvBjZKTP2j1maALK6nkyK22Dk3` | 0,00 % | **100 %** | RIEN TROUVÉ → **ALERTE** |
-| `1EMgX4EjinCJAJvRFBSUFtixrtaCN8fZFN` | 0,00 % | **100 %** | RIEN TROUVÉ → **ALERTE** |
+| `1NNX32J8prJSai3PHV3aiWs4mW9GPfNqcF` | 0.00% | **100%** | NOTHING FOUND → **ALERT** |
+| `1QJpBDssSJcgyLUwbeiwidSb8wqA3Xa4cW` | 0.00% | **100%** | NOTHING FOUND → **ALERT** |
+| `13rdxcGzgvBjZKTP2j1maALK6nkyK22Dk3` | 0.00% | **100%** | NOTHING FOUND → **ALERT** |
+| `1EMgX4EjinCJAJvRFBSUFtixrtaCN8fZFN` | 0.00% | **100%** | NOTHING FOUND → **ALERT** |
 
-Toutes appartiennent à *Xiaobing YAN*. C'étaient des **faux négatifs** — le
-défaut le plus grave possible pour un outil de conformité, et c'est le système
-lui-même qui les a révélés.
+All of them belong to *Xiaobing YAN*. They were **false negatives** — the worst
+possible defect for a compliance tool, and it was the system itself that
+revealed them.
 
-### Le piège de la co-dépense : le CoinJoin
+### The co-spending trap: CoinJoin
 
-Il existe **un** cas où cette heuristique donne une réponse fausse. Dans un
-**CoinJoin**, des inconnus mettent volontairement leurs fonds en commun pour
-brouiller les pistes — chacun signe sa propre entrée, les clés ne sont pas dans
-le même portefeuille.
+There is **one** case in which this heuristic gives a wrong answer. In a
+**CoinJoin**, strangers deliberately pool their funds to muddy the trail — each
+signs their own input; the keys are not in the same wallet.
 
-Appliquer le regroupement à un CoinJoin reviendrait à déclarer que des dizaines
-d'inconnus forment une seule entité, et à **contaminer des innocents**.
+Applying clustering to a CoinJoin would amount to declaring that dozens of
+strangers form a single entity, and **tainting innocent people**.
 
-On les détecte à leur signature — au moins 3 entrées et au moins 3 sorties d'un
-montant **exactement** identique, ce qui n'arrive jamais par hasard — et on les
-exclut. **8 CoinJoin écartés** sur la dernière construction.
+They are detected by their signature — at least 3 inputs and at least 3 outputs
+of **exactly** the same amount, which never happens by chance — and excluded.
+**8 CoinJoins excluded** in the latest build.
 
-> Le seuil est à 3 sorties égales et non 2 : un paiement et son rendu de monnaie
-> peuvent tomber juste. Mieux vaut exclure à tort une transaction ordinaire que
-> fusionner à tort des inconnus.
+> The threshold is 3 equal outputs, not 2: a payment and its change can land on
+> the same amount. Better to wrongly exclude an ordinary transaction than to
+> wrongly merge strangers.
 
-### Ce que le système distingue — et ne confond jamais
+### What the system distinguishes — and never confuses
 
-| | Nombre | Nature |
+| | Count | Nature |
 |---|---|---|
-| `Sanctionnee` | **8** | publiée par une autorité — un **fait** |
-| `MemeEntite` | **26** | déduite par co-dépense — une **inférence** |
-| `FortementContaminee` | 896 | calcul de propagation |
-| `Contaminee` | 487 | calcul de propagation |
+| `Sanctionnee` | **8** | published by an authority — a **fact** |
+| `MemeEntite` | **26** | inferred through co-spending — an **inference** |
+| `FortementContaminee` | 896 | propagation result |
+| `Contaminee` | 487 | propagation result |
 
-Le niveau de risque des 26 est le même que celui des 8. **L'affirmation ne l'est
-pas.** Le système ne doit jamais faire dire à l'OFAC ce qu'il n'a pas écrit.
+The risk level of the 26 is the same as that of the 8. **The claim is not.** The
+system must never make OFAC say what it did not write.
 
-### Le rôle exact de Neo4j
+### The exact role of Neo4j
 
-Neo4j **ne calcule pas** la contamination : c'est une agrégation pondérée par
-la valeur, qui s'écrit mal en Cypher et se teste mal. Elle reste une fonction
-Python pure, couverte par 28 tests.
+Neo4j **does not compute** the taint: it is a value-weighted aggregation, which
+is awkward to write in Cypher and hard to test. It remains a pure Python
+function, covered by 28 tests.
 
-Neo4j apporte trois choses qu'aucune autre brique ne donne :
+Neo4j brings three things no other component provides:
 
-| Apport | Pourquoi ça compte |
+| Contribution | Why it matters |
 |---|---|
-| Requêtes de chemin à longueur variable `-[*1..6]->` | produit la **preuve** : par où l'argent est passé, et non juste un pourcentage |
-| Persistance du graphe | l'exploration coûte des minutes, le rejeu est instantané |
-| Visualisation sur http://localhost:7474 | montrer une chaîne vaut mieux que la décrire |
+| Variable-length path queries `-[*1..6]->` | produces the **proof**: where the money went, not just a percentage |
+| Graph persistence | exploration costs minutes, replay is instant |
+| Visualisation at http://localhost:7474 | showing a chain is better than describing it |
 
 ---
 
-## 7. L'interface
+## 7. The interface
 
-**http://localhost:8090** — quatre écrans, aucune installation.
+**http://localhost:8090** — four screens, nothing to install.
 
-| Écran | Pour qui | Ce qu'il montre |
+| Screen | For whom | What it shows |
 |---|---|---|
-| **Vérification** | le commerçant | on colle une adresse, on obtient un verdict et le chemin de l'argent |
-| **Dossiers** | l'analyste conformité | la file de travail, les alertes qui tombent en direct |
-| **Graphe** | tous | la propagation, en plan radial ou en volume |
-| **Métriques** | le jury | débit et latence, mesurés en continu |
+| **Verification** | the merchant | paste an address, get a verdict and the path of the money |
+| **Cases** | the compliance analyst | the work queue, alerts arriving live |
+| **Graph** | everyone | the propagation, as a radial layout or in 3D |
+| **Metrics** | the jury | throughput and latency, measured continuously |
 
-### Ce qu'elle pèse
+### What it weighs
 
 | | |
 |---|---|
-| Dépendances Python ajoutées | **0** — `http.server` de la bibliothèque standard |
-| Paquets npm | **0** — aucune étape de build |
-| Image Docker supplémentaire | **0 Mo** — réutilise l'image de flux |
-| **Premier chargement** | **49,6 Ko** (HTML + CSS + JS) |
-| Three.js, chargé **au clic** sur « Volume 3D » | 675,4 Ko |
-| Requête réseau sortante | **0**, imposé par en-tête `Content-Security-Policy` |
+| Python dependencies added | **0** — `http.server` from the standard library |
+| npm packages | **0** — no build step |
+| Additional Docker image | **0 MB** — reuses the streaming image |
+| **First load** | **49.6 KB** (HTML + CSS + JS) |
+| Three.js, loaded **on click** on "3D Volume" | 675.4 KB |
+| Outgoing network requests | **0**, enforced by a `Content-Security-Policy` header |
 
-Les polices sont celles du système — Segoe UI et Consolas sous Windows. Aucune
-n'est téléchargée : **le site fonctionne hors ligne**, ce qui compte le jour
-d'une soutenance dans une salle au Wi-Fi capricieux.
+The fonts are the system ones — Segoe UI and Consolas on Windows. None is
+downloaded: **the site works offline**, which matters on the day of a defense in
+a room with unreliable Wi-Fi.
 
-### Le parcours de démonstration — 10 minutes
+### The demo walkthrough — 10 minutes
 
-**① Le problème (1 min)** — écran *Vérification*, cliquez sur
-« une adresse sanctionnée ».
+**① The problem (1 min)** — *Verification* screen, click on
+"a sanctioned address".
 
-> Verdict **REFUS** en 15 ms. *« Cette adresse est sur la liste du Trésor
-> américain. C'est le cas facile : n'importe quel outil le détecte. »*
+> Verdict **REFUSAL** in 15 ms. *"This address is on the US Treasury list. That
+> is the easy case: any tool detects it."*
 
-**② Le vrai problème (2 min)** — cliquez sur « 913 BTC contaminés à 100 % ».
+**② The real problem (2 min)** — click on "913 BTC tainted at 100%".
 
-> Verdict **ALERTE**, 100 %, 3 virements, réponse en 11 ms. La chaîne complète
-> s'affiche : *Xiaobing YAN [LISTE OFAC]* → 3 transactions → l'adresse vérifiée.
+> Verdict **ALERT**, 100%, 3 transfers, answered in 11 ms. The full chain is
+> displayed: *Xiaobing YAN [OFAC LIST]* → 3 transactions → the address checked.
 >
-> *« Cette adresse n'est sur aucune liste. Aucune banque ne la refuserait. Et
-> pourtant 913 bitcoins qu'elle détient viennent d'une entité gelée, en trois
-> virements et sans aucun mélange. »*
+> *"This address is on no list. No bank would refuse it. And yet 913 bitcoins it
+> holds come from a frozen entity, in three transfers and with no mixing at
+> all."*
 >
-> Cliquez un lien blockstream : **la preuve est publique et vérifiable.**
+> Click a blockstream link: **the proof is public and verifiable.**
 
-**③ Le faux négatif corrigé (1 min)** — cliquez sur « révélée par co-dépense ».
+**③ The false negative corrected (1 min)** — click on "revealed by co-spending".
 
-> *« Cette adresse était classée propre par ma première version. Elle a
-> co-signé une transaction avec une adresse sanctionnée — donc la même personne
-> détient les deux clés. Mon système a révélé sa propre faille. »*
+> *"This address was classified as clean by my first version. It co-signed a
+> transaction with a sanctioned address — so the same person holds both keys.
+> My system revealed its own flaw."*
 
-**④ Le temps réel (2 min)** — onglet *Dossiers*.
+**④ Real time (2 min)** — *Cases* tab.
 
-> 16 alertes regroupées en 1 dossier, gravité critique, 287,65 BTC exposés.
-> *« Une alerte par transaction, pas par adresse : sinon un seul virement en
-> générait 57. »* Changez le statut d'un dossier : le cycle de vie est tracé.
+> 16 alerts grouped into 1 case, critical severity, 287.65 BTC exposed.
+> *"One alert per transaction, not per address: otherwise a single transfer
+> generated 57."* Change a case's status: the lifecycle is tracked.
 >
-> Laissez tourner : les alertes apparaissent **sans rechargement**.
+> Leave it running: alerts appear **without reloading**.
 
-**⑤ L'ampleur (2 min)** — onglet *Graphe*.
+**⑤ The scale (2 min)** — *Graph* tab.
 
-> Plan radial : un anneau par saut, 200 adresses les plus contaminées sur 1 404.
-> Survolez un point. Puis basculez en **Volume 3D** : la profondeur porte la
-> distance à une adresse sanctionnée.
+> Radial layout: one ring per hop, the 200 most tainted addresses out of 1,404.
+> Hover over a point. Then switch to **3D Volume**: depth carries the distance to
+> a sanctioned address.
 
-**⑥ La preuve que ça tourne (2 min)** — onglet *Métriques*.
+**⑥ Proof that it runs (2 min)** — *Metrics* tab.
 
-> Débit, latence médiane et p95, courbes sur 6 heures. *« Tout vient de la base.
-> Aucune valeur n'est figée. »*
+> Throughput, median and p95 latency, curves over 6 hours. *"Everything comes
+> from the database. No value is hard-coded."*
 
-### Les routes de l'API
+### API routes
 
-| Route | Rend |
+| Route | Returns |
 |---|---|
-| `GET /api/etat` | compteurs du bandeau |
-| `GET /api/verifier?adresse=…` | le verdict — `directe=0` limite aux niveaux 1 et 2 |
-| `GET /api/chaine?adresse=…` | le chemin de preuve depuis Neo4j |
-| `GET /api/dossiers` | la file de travail |
-| `GET /api/alertes?limite=…&depuis=…` | alertes récentes |
-| `GET /api/metriques` | série sur 6 heures |
-| `GET /api/graphe?limite=…` | nœuds et arêtes, borné à 200 |
-| `GET /api/dossier/statut?dossier=…&statut=…` | fait avancer un dossier |
-| `GET /api/flux` | flux d'événements — les alertes poussées en direct |
+| `GET /api/etat` | banner counters |
+| `GET /api/verifier?adresse=…` | the verdict — `directe=0` limits to levels 1 and 2 |
+| `GET /api/chaine?adresse=…` | the proof path from Neo4j |
+| `GET /api/dossiers` | the work queue |
+| `GET /api/alertes?limite=…&depuis=…` | recent alerts |
+| `GET /api/metriques` | 6-hour series |
+| `GET /api/graphe?limite=…` | nodes and edges, capped at 200 |
+| `GET /api/dossier/statut?dossier=…&statut=…` | moves a case forward |
+| `GET /api/flux` | event stream — alerts pushed live |
 
-Toute saisie est validée à la frontière : longueur, caractères, **et somme de
-contrôle**. Une adresse mal saisie est refusée **avant** de déclencher le moindre
-appel réseau sortant.
+All input is validated at the boundary: length, characters, **and checksum**. A
+mistyped address is rejected **before** it triggers any outgoing network call.
 
 ---
 
-## 8. Le piège qu'on a trouvé — et qui vaut le détour
+## 8. The trap we found — and that is worth the detour
 
-Le fichier que tout le monde utilise pour la liste américaine est `sdn.csv`. Il
-n'a pas de colonne pour les adresses crypto : elles sont concaténées dans un
-champ de texte libre appelé `Remarks`. **Ce champ est coupé net à 1 000
-caractères.**
+The file everyone uses for the US list is `sdn.csv`. It has no column for crypto
+addresses: they are concatenated into a free-text field called `Remarks`. **That
+field is cut off at 1,000 characters.**
 
-Conséquence, mesurée sur le fichier réel :
+Consequence, measured on the real file:
 
 | | `sdn.csv` | `sdn.xml` |
 |---|---|---|
-| Mentions « Digital Currency Address » | 463 | **963** |
-| Portefeuilles exploitables | 445 | **957** |
-| Dont Bitcoin | 242 | **522** |
-| Adresses tranchées en plein milieu | 11 | 0 |
+| "Digital Currency Address" mentions | 463 | **963** |
+| Usable wallets | 445 | **957** |
+| Of which Bitcoin | 242 | **522** |
+| Addresses cut in the middle | 11 | 0 |
 
-Les entités tronquées sont exactement celles qui comptent, celles qui cumulent
-des dizaines d'adresses : HYDRA MARKET, BLENDER.IO, GARANTEX, CHATEX, SUEX.
-Et la coupure ne fait pas perdre une adresse par entité — elle fait perdre
-**tout ce qui suit le millième caractère**.
+The truncated entities are exactly the ones that matter, those that hold dozens
+of addresses: HYDRA MARKET, BLENDER.IO, GARANTEX, CHATEX, SUEX. And the cut does
+not lose one address per entity — it loses **everything after the thousandth
+character**.
 
-**Comment on s'en est aperçu.** Le code vérifie la somme de contrôle de chaque
-adresse avant de l'accepter. Des adresses Bitcoin publiées par le Trésor
-américain échouaient à ce contrôle. Plutôt que de les jeter en silence, on a
-cherché pourquoi : elles étaient coupées. Le projet lit donc le XML.
+**How we noticed.** The code verifies the checksum of each address before
+accepting it. Bitcoin addresses published by the US Treasury were failing that
+check. Rather than silently discarding them, we looked for the reason: they were
+truncated. So the project reads the XML.
 
 ---
 
-## 9. Où regarder quand ça casse
+## 9. Where to look when it breaks
 
-| Symptôme | Où regarder | Cause habituelle |
+| Symptom | Where to look | Usual cause |
 |---|---|---|
-| `docker compose up` échoue sur un port | `docker compose ps`, `Get-NetTCPConnection -LocalPort 27018,8081` | Un service local occupe déjà le port. Copiez `.env.example` en `.env` et changez `MONGO_PORT` / `AIRFLOW_PORT`. |
-| L'interface Airflow ne répond pas | `docker compose logs airflow-webserver` | Démarrage encore en cours : comptez 60 s après `up`. |
-| Le DAG n'apparaît pas | `docker compose exec airflow-scheduler airflow dags list-import-errors` | Erreur de syntaxe dans le DAG, ou `PYTHONPATH` qui ne voit pas `/opt/airflow/src`. |
-| Une tâche Airflow échoue en boucle | Interface Airflow → tâche → *Logs* | Source injoignable. Le message dit combien d'octets avaient été lus avant l'abandon. |
-| La liste ne se met pas à jour | Collection `ingestion_runs` dans MongoDB | Chaque exécution y laisse son compte rendu : octets lus, rejets, coupures. |
-| **Aucune transaction n'arrive** | `docker compose logs producteur` | Cherchez `flux interrompu` : le producteur se reconnecte seul, avec une attente qui double. Si le message se répète sans fin, c'est la connexion Internet. |
-| **Aucune alerte ne se déclenche** | `docker compose logs criblage` | Comportement **normal** en direct : les adresses sanctionnées ne bougent quasiment plus (voir § 5). Utilisez `demo_phase2.py` pour en provoquer une. |
-| Le criblage ne voit pas la liste | `docker compose logs criblage \| grep "liste surveillee"` | Le DAG Airflow n'a pas encore tourné. Le consommateur recharge de lui-même toutes les 300 s. |
-| Le consommateur prend du retard | commande `LAG` ci-dessous | Retard normal après un redémarrage : il rattrape à ~19 tx/s. S'il ne diminue pas, regardez la mémoire de `criblage`. |
-| `producteur` ou `criblage` en `unhealthy` | `docker compose logs <service>` | La boucle n'a pas avancé depuis 120 s. C'est un blocage réel, pas un processus mort — Docker aurait déjà redémarré ce dernier. |
-| Le disque se remplit | `docker system df` | Purgez le bronze (`BRONZE_RETENTION_DAYS`), la rétention Kafka (`KAFKA_RETENTION_HOURS`), ou le cache de construction (`docker builder prune`). |
+| `docker compose up` fails on a port | `docker compose ps`, `Get-NetTCPConnection -LocalPort 27018,8081` | A local service already holds the port. Copy `.env.example` to `.env` and change `MONGO_PORT` / `AIRFLOW_PORT`. |
+| The Airflow UI does not respond | `docker compose logs airflow-webserver` | Still starting: allow 60 s after `up`. |
+| The DAG does not appear | `docker compose exec airflow-scheduler airflow dags list-import-errors` | Syntax error in the DAG, or a `PYTHONPATH` that does not see `/opt/airflow/src`. |
+| An Airflow task keeps failing | Airflow UI → task → *Logs* | Source unreachable. The message says how many bytes had been read before giving up. |
+| The list does not update | `ingestion_runs` collection in MongoDB | Every run leaves its report there: bytes read, rejects, disconnections. |
+| **No transactions arrive** | `docker compose logs producteur` | Look for `flux interrompu`: the producer reconnects on its own, with a doubling wait. If the message repeats endlessly, it is the Internet connection. |
+| **No alert fires** | `docker compose logs criblage` | **Normal** behaviour live: sanctioned addresses barely move any more (see § 5). Use `demo_phase2.py` to trigger one. |
+| The screening does not see the list | `docker compose logs criblage \| grep "liste surveillee"` | The Airflow DAG has not run yet. The consumer reloads by itself every 300 s. |
+| The consumer falls behind | `LAG` command below | Normal lag after a restart: it catches up at ~19 tx/s. If it does not shrink, check `criblage`'s memory. |
+| `producteur` or `criblage` is `unhealthy` | `docker compose logs <service>` | The loop has not advanced for 120 s. This is a real hang, not a dead process — Docker would already have restarted that. |
+| The disk fills up | `docker system df` | Purge bronze (`BRONZE_RETENTION_DAYS`), Kafka retention (`KAFKA_RETENTION_HOURS`), or the build cache (`docker builder prune`). |
 
-### Regarder les données à la main
+### Looking at the data by hand
 
 ```bash
 docker compose exec mongo mongosh sanctions_radar --eval "db.silver_sanctioned_wallets.countDocuments({chain:'BTC'})"
@@ -936,155 +923,153 @@ docker compose exec mongo mongosh sanctions_radar --eval "db.alertes.find().sort
 docker compose exec mongo mongosh sanctions_radar --eval "db.metriques_flux.find().sort({mesuree_a:-1}).limit(1).pretty()"
 ```
 
-### Vérifier le retard du consommateur Kafka
+### Checking the Kafka consumer lag
 
 ```bash
 docker compose exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --group criblage --describe
 ```
 
-`LAG 0` signifie que le criblage est à jour. Un `LAG` qui grandit sans jamais
-redescendre est le seul vrai signal d'alarme de la chaîne temps réel.
+`LAG 0` means the screening is up to date. A `LAG` that grows without ever
+coming down is the only real alarm signal of the real-time chain.
 
-### Tout arrêter, tout effacer
+### Stopping everything, erasing everything
 
 ```bash
-docker compose down            # arrête, garde les données
-docker compose down -v         # arrête et supprime les données
+docker compose down            # stops, keeps the data
+docker compose down -v         # stops and deletes the data
 ```
 
 ---
 
-## 10. Organisation du dépôt
+## 10. Repository layout
 
 ```
-docker-compose.yml           les 8 services
-docker/airflow/              image Airflow (l'officielle + 4 dépendances)
-docker/streaming/            image des services de flux — 240 Mo, Python nu
+docker-compose.yml           the 8 services
+docker/airflow/              Airflow image (the official one + 4 dependencies)
+docker/streaming/            streaming services image — 240 MB, plain Python
 airflow/dags/
-  refresh_sanctions.py       le DAG quotidien des listes
-  construire_graphe.py       le DAG hebdomadaire du graphe
+  refresh_sanctions.py       the daily lists DAG
+  construire_graphe.py       the weekly graph DAG
 
 src/sanctions_radar/
-  chains.py                  reconnaissance d'adresses — fonctions pures, testées
-  model.py                   le vocabulaire commun aux deux sources
-  http_stream.py             lecture HTTP : reprise sur coupure, confiance TLS
-  store.py                   MongoDB : bronze, silver, journal
-  pipeline.py                l'enchaînement, partagé par le DAG et la démo
-  sources/ofac.py            parseur du XML du Trésor américain
-  sources/opensanctions.py   parseur du flux FollowTheMoney
+  chains.py                  address recognition — pure functions, tested
+  model.py                   the vocabulary shared by both sources
+  http_stream.py             HTTP reading: resume on disconnect, TLS trust
+  store.py                   MongoDB: bronze, silver, log
+  pipeline.py                the sequence, shared by the DAG and the demo
+  sources/ofac.py            US Treasury XML parser
+  sources/opensanctions.py   FollowTheMoney feed parser
 
   streaming/                 ── phase 2 ──
-    screening.py             LE criblage — fonctions pures, testées
-    bitcoin_ws.py            flux WebSocket, reconnexion, délai d'inactivité
-    producer.py              WebSocket → Kafka, enveloppe horodatée
-    consumer.py              Kafka → criblage → alertes, offsets manuels
-    alerts.py                alertes, dossiers, cycle de vie
-    gravite.py               les 4 niveaux — pur, testé
-    notifications.py         file sur disque + crochet HTTP optionnel
-    metrics.py               débit et centiles de latence
-    replay.py                rejeu d'historique réel (mempool.space)
-    esplora.py               traduction de format — pure, testable partout
-    historique.py            quatre sources d'historique, échec rapide
-    heartbeat.py             santé : la boucle avance-t-elle vraiment ?
+    screening.py             THE screening — pure functions, tested
+    bitcoin_ws.py            WebSocket feed, reconnection, idle timeout
+    producer.py              WebSocket → Kafka, timestamped envelope
+    consumer.py              Kafka → screening → alerts, manual offsets
+    alerts.py                alerts, cases, lifecycle
+    gravite.py               the 4 severity levels — pure, tested
+    notifications.py         on-disk queue + optional HTTP hook
+    metrics.py               throughput and latency percentiles
+    replay.py                real history replay (mempool.space)
+    esplora.py               format translation — pure, testable anywhere
+    historique.py            four history sources, fail fast
+    heartbeat.py             health: is the loop really advancing?
 
   graphe/                    ── phase 3 ──
-    modele.py                graphe biparti Adresse/Transaction — pur
-    taint.py                 LA propagation « haircut » — pure, 28 tests
-    cluster.py               co-dépense + garde-fou CoinJoin — pur, 19 tests
-    explorateur.py           parcours borné guidé par la valeur contaminée
-    neo4j_store.py           chargement et requêtes de chemin
-    verification.py          LE produit : un verdict sur une adresse
-    pipeline.py              l'enchaînement, partagé par le DAG et la démo
+    modele.py                bipartite Address/Transaction graph — pure
+    taint.py                 THE "haircut" propagation — pure, 28 tests
+    cluster.py               co-spending + CoinJoin guard — pure, 19 tests
+    explorateur.py           bounded traversal guided by tainted value
+    neo4j_store.py           loading and path queries
+    verification.py          THE product: a verdict on an address
+    pipeline.py              the sequence, shared by the DAG and the demo
 
   web/                       ── phase 4 ──
-    routes.py                les 8 routes — fonctions pures, testées sans serveur
-    serveur.py               colle HTTP, bibliothèque standard, zéro dépendance
+    routes.py                the 8 routes — pure functions, tested without a server
+    serveur.py               HTTP glue, standard library, zero dependencies
 
-web/                         l'interface — aucun npm, aucun build
+web/                         the interface — no npm, no build
   index.html · app.css · app.js · graphe3d.js
-  vendor/three.module.min.js chargé au clic sur « Volume 3D »
+  vendor/three.module.min.js loaded on click on "3D Volume"
 
-tests/                       152 tests, sur des données réellement sanctionnées
-  test_chains.py    (40)     reconnaissance et sommes de contrôle
-  test_ofac.py      (16)     parseur XML, dont la troncature du CSV
-  test_opensanctions.py (14) parseur FollowTheMoney
-  test_http_stream.py (12)   coupures réseau simulées
-  test_screening.py (25)     le criblage, dont son coût en temps constant
-  test_metrics.py   (13)     centiles, fenêtres, non-régressions
-  test_replay.py    (11)     traduction Esplora et chaîne complète
-  test_heartbeat.py (11)     détection d'une boucle bloquée
-  test_historique.py (10)    bascule de source et échec rapide
-  test_taint.py     (28)     la propagation, dont la conservation de valeur
-  test_explorateur.py (14)   le parcours suit l'argent, pas l'alphabet
-  test_cluster.py   (19)     co-dépense, transitivité, exclusion des CoinJoin
-  test_alertes.py   (22)     regroupement, gravité, notifications
-  test_api.py       (30)     validation aux frontières, bornes, routes
+tests/                       152 tests, on actually sanctioned data
+  test_chains.py    (40)     recognition and checksums
+  test_ofac.py      (16)     XML parser, including the CSV truncation
+  test_opensanctions.py (14) FollowTheMoney parser
+  test_http_stream.py (12)   simulated network cuts
+  test_screening.py (25)     the screening, including its constant-time cost
+  test_metrics.py   (13)     percentiles, windows, non-regressions
+  test_replay.py    (11)     Esplora translation and full chain
+  test_heartbeat.py (11)     detection of a stuck loop
+  test_historique.py (10)    source failover and fail fast
+  test_taint.py     (28)     propagation, including value conservation
+  test_explorateur.py (14)   the traversal follows the money, not the alphabet
+  test_cluster.py   (19)     co-spending, transitivity, CoinJoin exclusion
+  test_alertes.py   (22)     grouping, severity, notifications
+  test_api.py       (30)     boundary validation, limits, routes
 
 scripts/
-  demo_phase1.py             les listes et l'absence de doublon
-  demo_phase2.py             le temps réel et les alertes
-  demo_phase3.py             le graphe et la chaîne de contamination
-  mesure_sources.py          les chiffres de la section 4
-DECISIONS.md                 les arbitrages, avec ce qui a été écarté
+  demo_phase1.py             the lists and the absence of duplicates
+  demo_phase2.py             real time and alerts
+  demo_phase3.py             the graph and the taint chain
+  mesure_sources.py          the figures in section 4
+DECISIONS.md                 the trade-offs, with what was ruled out
 ```
 
 ---
 
-## 11. Ce que le temps réel ne peut pas faire seul
+## 11. What real time cannot do on its own
 
-Une limite structurelle, dite tout de suite pour que la phase 3 ne parte pas
-dans le mur.
+A structural limit, stated right away so that phase 3 does not head into a wall.
 
-Le flux des transactions non confirmées ne donne que ce qui passe **pendant
-qu'on écoute**. Il n'apporte aucun historique. Un graphe constitué de quelques
-heures d'écoute est un nuage de transactions sans lien entre elles : **il n'y a
-rien à propager.** La phase 2 le montre concrètement — le criblage direct
-fonctionne parfaitement et ne trouve rien, ce qui est le résultat attendu.
+The unconfirmed transaction feed only gives what goes by **while we are
+listening**. It brings no history. A graph built from a few hours of listening
+is a cloud of unrelated transactions: **there is nothing to propagate.** Phase 2
+shows this concretely — direct screening works perfectly and finds nothing,
+which is the expected result.
 
-**La parade**, vérifiée : l'historique complet d'une adresse est public et
-gratuit.
+**The workaround**, verified: the full history of an address is public and free.
 
 ```
 GET https://mempool.space/api/address/{adresse}/txs   →  200, 0,63 s, 47 transactions
 GET https://blockchain.info/rawaddr/{adresse}         →  200, 0,51 s
 ```
 
-C'est déjà ce qu'utilise le rejeu de la phase 2. La phase 3 s'en servira pour
-amorcer le graphe avec l'historique réel des adresses sanctionnées, puis
-propagera la contamination dessus. Le flux direct garde tout son rôle : il
-alimente le débit, les métriques et la reprise sur coupure — et il finira par
-toucher le graphe, parce qu'à ce moment-là l'ensemble contaminé ne comptera
-plus 568 adresses mais plusieurs milliers.
+This is already what the phase 2 replay uses. Phase 3 will use it to seed the
+graph with the real history of the sanctioned addresses, then propagate the
+taint over it. The live feed keeps its full role: it feeds throughput, metrics
+and recovery from disconnections — and it will end up touching the graph,
+because by then the tainted set will no longer number 568 addresses but several
+thousand.
 
 ---
 
-## 12. Suite
+## 12. Next steps
 
-| Phase | Contenu | État |
+| Phase | Content | Status |
 |---|---|---|
-| 1 | Socle Docker, ingestion des listes, rafraîchissement quotidien | **livrée** |
-| 2 | Flux Bitcoin temps réel, Kafka, criblage direct, alertes | **livrée** |
-| 3 | Graphe Neo4j amorcé par l'historique, contamination pondérée sur *n* sauts | **livrée** |
-| 4 | Interface web : vérification, dossiers, graphe, métriques | **livrée** |
+| 1 | Docker foundation, list ingestion, daily refresh | **delivered** |
+| 2 | Real-time Bitcoin feed, Kafka, direct screening, alerts | **delivered** |
+| 3 | Neo4j graph seeded from history, weighted taint over *n* hops | **delivered** |
+| 4 | Web interface: verification, cases, graph, metrics | **delivered** |
 
-### État de la *Definition of Done*
+### *Definition of Done* status
 
-| Critère | État |
+| Criterion | Status |
 |---|---|
-| `docker compose up -d` monte tout, sans étape manuelle | ✅ vérifié à froid |
-| Le flux Bitcoin tourne en continu et survit à une coupure réseau | ✅ épreuve n°1, § 5 |
-| Une transaction sanctionnée déclenche une alerte visible | ✅ 49 alertes en 3,0 s, y compris source primaire tombée |
-| Airflow rafraîchit les listes tous les jours, sans doublon | ✅ `upserted: 0` |
-| Les métriques sont mesurées : débit, latence p95, alertes | ✅ § 5 |
-| **La contamination remonte une chaîne sur *n* sauts, paramétrable** | ✅ **§ 6 — 458 adresses, 3 sauts, chaîne affichée** |
-| `README.md` et `DECISIONS.md` écrits et à jour | ✅ 30 arbitrages |
-| Un inconnu peut rejouer la démonstration | ✅ trois scripts, § 2 |
+| `docker compose up -d` brings everything up, with no manual step | Done — verified from a cold start |
+| The Bitcoin feed runs continuously and survives a network cut | Done — test no. 1, § 5 |
+| A sanctioned transaction triggers a visible alert | Done — 49 alerts in 3.0 s, including with the primary source down |
+| Airflow refreshes the lists every day, without duplicates | Done — `upserted: 0` |
+| Metrics are measured: throughput, p95 latency, alerts | Done — § 5 |
+| **Taint walks up a chain over *n* hops, configurable** | Done — **§ 6 — 458 addresses, 3 hops, chain displayed** |
+| `README.md` and `DECISIONS.md` written and up to date | Done — 30 trade-offs |
+| A stranger can replay the demonstration | Done — three scripts, § 2 |
 
-### Ce qui reste ouvert, dit franchement
+### What remains open, said plainly
 
-| Limite | Pourquoi elle existe |
+| Limit | Why it exists |
 |---|---|
-| Le parcours est **borné**, pas exhaustif | 376 adresses écartées au plafond, 285 en frontière. Un saut de plus révélerait davantage — c'est un choix de coût, pas un oubli. |
-| La contamination n'a **pas d'attribution d'entité** | On sait qu'une adresse est contaminée à 11 %, pas à qui elle appartient. Le regroupement d'adresses (*clustering*) est un autre métier. |
-| Le seuil de 0,1 % est un **choix**, pas une vérité | Aucune autorité ne publie de seuil réglementaire. Il est paramétrable et sa valeur est affichée dans chaque exécution. |
-| Les alertes du mempool ne sont **pas reconfirmées** | Une transaction non confirmée peut ne jamais être minée. Le statut est porté, la reconfirmation reste à faire. |
+| The traversal is **bounded**, not exhaustive | 376 addresses dropped at the cap, 285 in the frontier. One more hop would reveal more — this is a cost choice, not an oversight. |
+| Taint has **no entity attribution** | We know an address is 11% tainted, not who owns it. Address clustering is a different discipline. |
+| The 0.1% threshold is a **choice**, not a truth | No authority publishes a regulatory threshold. It is configurable and its value is shown in every run. |
+| Mempool alerts are **not reconfirmed** | An unconfirmed transaction may never be mined. The status is carried; reconfirmation remains to be done. |
