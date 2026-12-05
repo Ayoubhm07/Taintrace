@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sanctions Radar — maquette de l'écran de vérification</title>
+<style>
+/* ==========================================================================
+   JETONS DE DESIGN
+   Une seule couleur vive dans toute la palette : le rouge de l'alerte.
+   C'est la seule information urgente, elle doit être la seule à crier.
+   ========================================================================== */
+:root{
+  --fond:        #0a0b0d;   /* noir légèrement bleuté, pas un noir pur */
+  --surface:     #101216;
+  --surface-2:   #15181d;
+  --bord:        #1e222a;
+  --bord-fort:   #2a2f39;
+
+  --texte:       #e7e9ec;
+  --texte-2:     #8b929c;
+  --texte-3:     #575e6a;
+
+  --refus:       #ff3b30;   /* LA couleur vive — réservée au danger */
+  --refus-fond:  #2a0f0e;
+  --alerte:      #ff8f0a;
+  --alerte-fond: #2a1a06;
+  --vigilance:   #d9b02b;
+  --vigilance-fond:#241f08;
+  --ok:          #2f9e63;
+  --ok-fond:     #0d1f16;
+
+  --r:           6px;
+  --interface:   -apple-system, "Segoe UI Variable Display", "Segoe UI",
+                 system-ui, sans-serif;
+  --mono:        ui-monospace, "Cascadia Mono", Consolas, "SF Mono", monospace;
+}
+
+*{box-sizing:border-box;margin:0;padding:0}
+html{-webkit-text-size-adjust:100%}
+body{
+  background:var(--fond); color:var(--texte);
+  font-family:var(--interface);
+  font-size:14px; line-height:1.5;
+  font-feature-settings:"tnum" 1;   /* chiffres à chasse fixe : les colonnes s'alignent */
+  -webkit-font-smoothing:antialiased;
+}
+.mono{font-family:var(--mono); font-variant-ligatures:none}
+
+/* ---------- Barre supérieure ---------- */
+.barre{
+  display:flex; align-items:center; gap:24px;
+  height:48px; padding:0 20px;
+  border-bottom:1px solid var(--bord);
+  background:var(--surface);
+  position:sticky; top:0; z-index:10;
+}
+.marque{display:flex; align-items:center; gap:9px; font-weight:600; letter-spacing:-.01em}
+.pastille{
+  width:9px; height:9px; border-radius:50%; background:var(--refus);
+  box-shadow:0 0 0 3px rgba(255,59,48,.16);
+  animation:pouls 2.4s ease-in-out infinite;
+}
+/* Animation composited-only : uniquement transform et opacity. */
+@keyframes pouls{
+  0%,100%{transform:scale(1);   opacity:1}
+  50%    {transform:scale(1.35);opacity:.55}
+}
+@media (prefers-reduced-motion:reduce){ .pastille{animation:none} }
+
+.etats{display:flex; gap:18px; margin-left:auto; font-size:12px; color:var(--texte-2)}
+.etat{display:flex; align-items:baseline; gap:6px; white-space:nowrap}
+.etat b{color:var(--texte); font-family:var(--mono); font-weight:600}
+.point{width:6px;height:6px;border-radius:50%;background:var(--ok);align-self:center}
+
+/* ---------- Mise en page ---------- */
+.page{max-width:1180px; margin:0 auto; padding:28px 20px 72px}
+.titre-section{
+  font-size:11px; text-transform:uppercase; letter-spacing:.09em;
+  color:var(--texte-3); margin:0 0 10px; font-weight:600;
+}
+
+/* ---------- Champ de recherche ---------- */
+.recherche{position:relative; margin-bottom:22px}
+.recherche input{
+  width:100%; height:56px; padding:0 128px 0 18px;
+  background:var(--surface); border:1px solid var(--bord-fort);
+  border-radius:var(--r); color:var(--texte);
+  font-family:var(--mono); font-size:15px; letter-spacing:-.2px;
+  transition:border-color .14s ease, box-shadow .14s ease;
+}
+.recherche input:focus{
+  outline:none; border-color:#3a4150;
+  box-shadow:0 0 0 3px rgba(90,100,120,.16);
+}
+.recherche input::placeholder{color:var(--texte-3)}
+.recherche button{
+  position:absolute; right:8px; top:8px; height:40px; padding:0 18px;
+  background:var(--texte); color:var(--fond); border:0; border-radius:5px;
+  font-family:var(--interface); font-size:13px; font-weight:600; cursor:pointer;
+  transition:opacity .14s ease;
+}
+.recherche button:hover{opacity:.86}
+
+/* ---------- Carte de verdict ---------- */
+.verdict{
+  border:1px solid var(--bord); border-radius:var(--r);
+  background:var(--surface); overflow:hidden; margin-bottom:20px;
+}
+.verdict-tete{
+  display:flex; align-items:flex-start; gap:18px;
+  padding:20px; border-left:3px solid var(--refus); background:var(--refus-fond);
+}
+.verdict.v-alerte    .verdict-tete{border-left-color:var(--alerte);    background:var(--alerte-fond)}
+.verdict.v-vigilance .verdict-tete{border-left-color:var(--vigilance); background:var(--vigilance-fond)}
+.verdict.v-ok        .verdict-tete{border-left-color:var(--ok);        background:var(--ok-fond)}
+
+.verdict-mot{
+  font-size:30px; font-weight:700; letter-spacing:-.02em; line-height:1.1;
+  color:var(--refus); white-space:nowrap;
+}
+.verdict.v-alerte    .verdict-mot{color:var(--alerte)}
+.verdict.v-vigilance .verdict-mot{color:var(--vigilance)}
+.verdict.v-ok        .verdict-mot{color:var(--ok)}
+.verdict-consigne{font-size:13px; color:var(--texte-2); margin-top:5px}
+.verdict-corps{padding:18px 20px}
+
+.champs{display:grid; grid-template-columns:repeat(auto-fit,minmax(168px,1fr)); gap:16px 24px}
+.champ dt{font-size:11px; text-transform:uppercase; letter-spacing:.07em; color:var(--texte-3); margin-bottom:3px}
+.champ dd{font-size:14px; color:var(--texte)}
+.champ dd.gros{font-size:20px; font-weight:600; letter-spacing:-.01em}
+
+.etiquette{
+  display:inline-block; padding:2px 7px; border-radius:3px;
+  font-size:11px; font-weight:600; letter-spacing:.02em;
+  border:1px solid currentColor;
+}
+.e-officielle{color:var(--refus)}
+.e-deduite{color:var(--alerte)}
+
+.motif{
+  margin-top:16px; padding:12px 14px; background:var(--surface-2);
+  border-radius:5px; border:1px solid var(--bord);
+  font-size:13px; color:var(--texte-2); line-height:1.55;
+}
+
+/* ---------- Chaîne de contamination ---------- */
+.chaine{border:1px solid var(--bord); border-radius:var(--r); background:var(--surface); padding:20px}
+.maillon{display:grid; grid-template-columns:26px 1fr; gap:14px}
+.rail{position:relative; display:flex; flex-direction:column; align-items:center}
+.noeud{
+  width:11px; height:11px; border-radius:50%; margin-top:5px;
+  border:2px solid var(--fond); flex:none;
+}
+.n-source{background:var(--refus); box-shadow:0 0 0 3px rgba(255,59,48,.2)}
+.n-relais{background:var(--alerte)}
+.n-cible {background:var(--alerte); box-shadow:0 0 0 3px rgba(255,143,10,.18)}
+.fil{width:1px; flex:1; background:linear-gradient(180deg,var(--bord-fort),var(--bord)); margin:4px 0}
+
+.contenu{padding-bottom:20px; min-width:0}
+.adresse{
+  font-family:var(--mono); font-size:13px; color:var(--texte);
+  word-break:break-all; line-height:1.4;
+}
+.meta{display:flex; flex-wrap:wrap; gap:10px 16px; margin-top:5px; font-size:12px; color:var(--texte-2)}
+.part{font-family:var(--mono); font-weight:600; color:var(--alerte)}
+.part.pleine{color:var(--refus)}
+.entite{color:var(--texte)}
+
+.virement{
+  margin-top:9px; padding:9px 12px; background:var(--surface-2);
+  border:1px solid var(--bord); border-radius:5px;
+  display:flex; align-items:center; justify-content:space-between; gap:14px;
+}
+.virement .txid{font-family:var(--mono); font-size:11px; color:var(--texte-3)}
+.virement a{
+  font-size:11px; color:var(--texte-2); text-decoration:none;
+  border-bottom:1px solid var(--bord-fort); white-space:nowrap;
+}
+.virement a:hover{color:var(--texte)}
+
+.bilan{
+  margin-top:14px; padding-top:14px; border-top:1px solid var(--bord);
+  display:flex; flex-wrap:wrap; gap:26px; font-size:12px; color:var(--texte-2);
+}
+.bilan b{color:var(--texte); font-family:var(--mono)}
+
+.note{margin-top:26px; font-size:12px; color:var(--texte-3); line-height:1.6}
+
+@media (max-width:640px){
+  .verdict-tete{flex-direction:column; gap:10px}
+  .verdict-mot{font-size:26px}
+  .etats .etat:nth-child(n+3){display:none}
+}
+</style>
+</head>
+<body>
+
+<header class="barre">
+  <div class="marque"><span class="pastille"></span>SANCTIONS RADAR</div>
+  <div class="etats">
+    <div class="etat"><span class="point"></span>8 services</div>
+    <div class="etat">flux <b>4,3</b> tx/s</div>
+    <div class="etat">p95 <b>76</b> ms</div>
+    <div class="etat">surveillées <b>568</b></div>
+    <div class="etat">dossiers <b>1</b></div>
+  </div>
+</header>
+
+<main class="page">
+
+  <form class="recherche" onsubmit="return false">
+    <input class="mono" value="1KGf2X44fTz3oXhEn3C9e8YYNsPQQoMsfW"
+           placeholder="Collez une adresse Bitcoin…" aria-label="Adresse à vérifier">
+    <button type="submit">Vérifier</button>
+  </form>
+
+  <section class="verdict v-alerte" aria-live="polite">
+    <div class="verdict-tete">
+      <div>
+        <div class="verdict-mot">ALERTE</div>
+        <div class="verdict-consigne">Blocage recommandé · déclaration de soupçon</div>
+      </div>
+    </div>
+    <div class="verdict-corps">
+      <dl class="champs">
+        <div class="champ"><dt>Part contaminée</dt><dd class="gros mono">100,00 %</dd></div>
+        <div class="champ"><dt>Valeur reçue</dt><dd class="gros mono">913,43 BTC</dd></div>
+        <div class="champ"><dt>Distance</dt><dd class="gros mono">3 virements</dd></div>
+        <div class="champ"><dt>Origine</dt><dd>Xiaobing YAN<br>
+          <span class="etiquette e-officielle">LISTE OFAC · SDNTK</span></dd></div>
+        <div class="champ"><dt>Temps de réponse</dt><dd class="mono">6,5 ms · niveau 2</dd></div>
+      </dl>
+      <p class="motif">
+        100,00 % des fonds reçus par cette adresse sont traçables jusqu'à une adresse
+        sanctionnée, à 3 transactions de distance. Aucun mélange avec des fonds
+        propres n'a eu lieu sur le trajet.
+      </p>
+    </div>
+  </section>
+
+  <section class="chaine">
+    <h2 class="titre-section">Le chemin de l'argent</h2>
+
+    <div class="maillon">
+      <div class="rail"><span class="noeud n-source"></span><span class="fil"></span></div>
+      <div class="contenu">
+        <div class="adresse">1Kuf2Rd8mDyAViwBozGTNYnvWL8uYFrkVo</div>
+        <div class="meta">
+          <span class="entite">Xiaobing YAN</span>
+          <span class="etiquette e-officielle">LISTE OFAC</span>
+          <span class="part pleine">100,00 %</span>
+        </div>
+        <div class="virement">
+          <span class="txid">26da168c0dbf5b38…cbb795b2 · bloc 222 109</span>
+          <a href="#">vérifier sur blockstream ↗</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="maillon">
+      <div class="rail"><span class="noeud n-relais"></span><span class="fil"></span></div>
+      <div class="contenu">
+        <div class="adresse">1CHc8vfaE27QdVB57kniJh4oU4erieVrK8</div>
+        <div class="meta">
+          <span>détenteur inconnu</span>
+          <span class="part pleine">100,00 %</span>
+          <span>saut 1</span>
+        </div>
+        <div class="virement">
+          <span class="txid">fc4df029b3478baa…49245490 · bloc 222 120</span>
+          <a href="#">vérifier sur blockstream ↗</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="maillon">
+      <div class="rail"><span class="noeud n-relais"></span><span class="fil"></span></div>
+      <div class="contenu">
+        <div class="adresse">1AeFq5RbXiY1vsRqZjcF7fVodCxXwmDcMX</div>
+        <div class="meta">
+          <span>détenteur inconnu</span>
+          <span class="part pleine">100,00 %</span>
+          <span>saut 2</span>
+        </div>
+        <div class="virement">
+          <span class="txid">e5e985153af090a4…1f957bb0 · bloc 257 152</span>
+          <a href="#">vérifier sur blockstream ↗</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="maillon">
+      <div class="rail"><span class="noeud n-cible"></span></div>
+      <div class="contenu" style="padding-bottom:0">
+        <div class="adresse">1KGf2X44fTz3oXhEn3C9e8YYNsPQQoMsfW</div>
+        <div class="meta">
+          <span>l'adresse vérifiée</span>
+          <span class="part pleine">100,00 %</span>
+          <span>saut 3</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="bilan">
+      <span>chemin <b>3</b> virements</span>
+      <span>valeur contaminée <b>913,43 BTC</b></span>
+      <span>dilution <b>aucune</b></span>
+      <span>statut <b>confirmée</b></span>
+    </div>
+  </section>
+
+  <p class="note">
+    Maquette statique — les valeurs affichées sont celles réellement mesurées le
+    31/07/2026 sur la base du projet. Aucune police, aucune bibliothèque, aucune
+    image n'est chargée depuis le réseau.
+  </p>
+
+</main>
+</body>
+</html>
